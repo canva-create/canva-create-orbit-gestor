@@ -669,12 +669,16 @@ export function extrairHorarioFormatado(dateObjOrIso?: any): string {
 
 /**
  * Formata as linhas de uma conta individual com emojis e variáveis estilizadas
- * Padrão: rótulos em caixa alta e negrito; variáveis com a formatação solicitada
+ * Padrão em blocos:
+ * 1. Dados do cliente (Conta + Contato)
+ * 2. Aplicativo utilizado (+ MAC / Device se houver)
+ * 3. Credenciais de acesso (Usuário e Senha, caso existam)
+ * 4. Vencimento (data às horário) e Validade (dias restantes)
  */
 export function formatarBlocoConta(
   c: any,
   index: number,
-  isMulti: boolean = false,
+  _isMulti: boolean = false,
   ultimaRenovacaoConta?: any,
   contatoFallback?: string
 ): string[] {
@@ -682,8 +686,8 @@ export function formatarBlocoConta(
   const nomeConta = c.nome ? c.nome.trim() : `Conta ${index}`;
   const rotuloConta = `${emoji} _CONTA ${index}:_ *${nomeConta}*`;
 
-  const lines: string[] = [rotuloConta];
-
+  // 1ª base de informações: dados do cliente
+  const blocoCliente: string[] = [rotuloConta];
   const contatoRaw = (
     c.telefone ||
     c.celular ||
@@ -693,53 +697,37 @@ export function formatarBlocoConta(
   ).toString();
   const contatoFmt = contatoRaw.replace(/\D/g, "") ? maskPhoneBR(contatoRaw) : null;
   if (contatoFmt) {
-    lines.push(`📱 _CONTATO:_ ${contatoFmt}`);
+    blocoCliente.push(`📱 _CONTATO:_ ${contatoFmt}`);
   }
 
+  // 2ª base de informações: aplicativo e identificador do dispositivo (MAC / Device)
+  const blocoAplicativo: string[] = [];
   const app = c.aplicativo;
   if (app && app !== "-") {
-    lines.push(`📺 _APLICATIVO:_ *${app.trim()}*`);
+    blocoAplicativo.push(`📺 _APLICATIVO:_ *${app.trim()}*`);
   }
 
-  // --- CREDENCIAIS DE ACESSO (MAC / Device / Usuário / Senha) ---
   const creds = getClientCredentials(c);
-  const credLines: string[] = [];
-
   if (creds.mac) {
-    credLines.push(`🔗 _MAC:_ _*${creds.mac.trim()}*_`);
+    blocoAplicativo.push(`🔗 _MAC:_ _*${creds.mac.trim()}*_`);
   }
   if (creds.device) {
-    credLines.push(`📱 _DEVICE:_ _*${creds.device.trim()}*_`);
+    blocoAplicativo.push(`📱 _DEVICE:_ _*${creds.device.trim()}*_`);
   }
+
+  // 3ª base de informações: usuário e senha (somente caso existam)
+  const blocoCredenciais: string[] = [];
   if (creds.usuario) {
-    credLines.push(`👤 _USUÁRIO:_ _*${creds.usuario.trim()}*_`);
+    blocoCredenciais.push(`👤 _USUÁRIO:_ _*${creds.usuario.trim()}*_`);
   }
   if (creds.senha) {
-    credLines.push(`🔑 _SENHA:_ _*${creds.senha.trim()}*_`);
+    blocoCredenciais.push(`🔑 _SENHA:_ _*${creds.senha.trim()}*_`);
   }
 
-  // Se houver credenciais, pula uma linha antes e depois para separar os blocos
-  if (credLines.length > 0) {
-    lines.push(``);
-    lines.push(...credLines);
-    lines.push(``);
-  } else {
-    // Pula linha entre o aplicativo e a renovação
-    lines.push(``);
-  }
-
-  // Horário da renovação
+  // Base final: vencimento com data e horário + validade (dias restantes)
+  const blocoVencimento: string[] = [];
   const timeRef = ultimaRenovacaoConta?.created_at || c.updated_at || c.created_at;
   const horario = extrairHorarioFormatado(timeRef);
-
-  // --- RENOVAÇÃO ---
-  const dataRenovRaw = ultimaRenovacaoConta?.created_at || c.data_renovacao || c.data_inicio;
-  if (dataRenovRaw) {
-    const dRenov = formatDateBR(dataRenovRaw);
-    if (dRenov && dRenov !== "-") {
-      lines.push(`🗓️ _RENOVAÇÃO:_ *${dRenov}*`);
-    }
-  }
 
   const vencISO = c.data_vencimento;
   if (vencISO) {
@@ -756,10 +744,19 @@ export function formatarBlocoConta(
         ? `1 dia`
         : `${dias} dias`;
 
-    lines.push(`📅 _VENCIMENTO:_ *${dataVenc}*`);
-    lines.push(`🕗 _HORÁRIO:_ *${horario}*`);
-    lines.push(`⌛ _VALIDADE:_ *${diasTxt}*`);
+    blocoVencimento.push(`📅 _VENCIMENTO:_ *${dataVenc} às ${horario}*`);
+    blocoVencimento.push(`⌛ _VALIDADE:_ *${diasTxt}*`);
   }
+
+  const blocos = [blocoCliente, blocoAplicativo, blocoCredenciais, blocoVencimento].filter(
+    (b) => b.length > 0
+  );
+
+  const lines: string[] = [];
+  blocos.forEach((bloco, idx) => {
+    if (idx > 0) lines.push(``);
+    lines.push(...bloco);
+  });
 
   return lines;
 }
@@ -775,8 +772,6 @@ export function comprovanteVencimentoTextoFormatado(
     `✅ *COMPROVANTE DE RENOVAÇÃO*`,
     ``,
     ...formatarBlocoConta(cliente, 1, false, ultimaRenovacao),
-    ``,
-    `📺 *RODOLFO TV*`,
   ];
 
   return lines.join("\n");
@@ -817,9 +812,6 @@ export function comprovanteVencimentoMultiContasTextoFormatado(
     }
     lines.push(...formatarBlocoConta(c, idx + 1, true, ultimaRenovacao, contatoPrincipal));
   });
-
-  lines.push(``);
-  lines.push(`📺 *RODOLFO TV*`);
 
   return lines.join("\n");
 }
