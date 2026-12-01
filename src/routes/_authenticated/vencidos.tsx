@@ -8,20 +8,21 @@ import { fetchClientes, fetchClientesExcluidos, fetchServidores, fetchHistorico 
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuLabel, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { AlertTriangle, Search, Pencil, Trash2, Copy, RefreshCw, Eye, Download, ClipboardCopy, DollarSign as DollarIcon, Send, Archive, RotateCcw, MoreVertical, Smartphone, User, Users, Phone, MessageCircle, ExternalLink, Clock, History, AlertCircle, Undo2, FileText } from "lucide-react";
+import { AlertTriangle, Trash2, Copy, RefreshCw, Eye, Download, ClipboardCopy, DollarSign as DollarIcon, Send, RotateCcw, MoreVertical, Smartphone, User, Users, Phone, MessageCircle, ExternalLink, Clock, History, AlertCircle, Undo2, FileText, Pencil } from "lucide-react";
 import { fetchAplicativosCatalogo, fetchAplicativosSites, findAppSiteUrl } from "@/lib/aplicativos";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { addDaysISO, currencyBRL, diasParaVencer, formatDateBR, formatDateTimeBR, maskPhoneBR, toISODate, whatsappLink } from "@/lib/iptv";
+import { addDaysISO, currencyBRL, diasParaVencer, formatDateBR, formatDateTimeBR, isClienteVencido, maskPhoneBR, matchesClienteSearch, sortClientesVencidos, statusMeta, toISODate, whatsappLink } from "@/lib/iptv";
 import { ClienteDialog } from "@/components/cliente-dialog";
 import { AcrescentarDiasDialog } from "@/components/acrescentar-dias-dialog";
 import { reverterUltimaRenovacao } from "@/lib/reverter-renovacao";
 import { FichaClienteDialog } from "@/components/ficha-cliente-dialog";
+import { UniversalClienteSearchInput, UniversalCrossTabEmptyHint } from "@/components/universal-cliente-search-input";
+import { cn } from "@/lib/utils";
 import {
   copyComprovanteVencimentoImageToClipboard,
   exportComprovanteVencimentoPNG,
@@ -41,13 +42,13 @@ import { confirmDialog } from "@/lib/confirm";
 import { AtivacaoClienteDialog } from "@/components/ativacao-cliente-dialog";
 import { logAudit } from "@/lib/audit";
 
-type SubTab = "vencidos" | "arquivados" | "excluidos";
+type SubTab = "vencidos" | "excluidos";
 
 export const Route = createFileRoute("/_authenticated/vencidos")({
   validateSearch: (search: Record<string, unknown>) => ({
     q: typeof search?.q === "string" ? search.q : "",
     clienteId: typeof search?.clienteId === "string" ? search.clienteId : "",
-    tab: (search?.tab === "arquivados" || search?.tab === "excluidos" ? search.tab : "vencidos") as SubTab,
+    tab: (search?.tab === "excluidos" ? "excluidos" : "vencidos") as SubTab,
     atraso: (search?.atraso === "1d" || search?.atraso === "2d" || search?.atraso === "mais2d" ? search.atraso : "todos") as "todos" | "1d" | "2d" | "mais2d",
   }),
   errorComponent: ({ error }) => {
@@ -92,12 +93,18 @@ function VencidosPage() {
   const [pageSize, setPageSize] = useState<PageSize>(10);
   const [page, setPage] = useState<number>(1);
   const [density, setDensity] = useState<Density>("compact");
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const openedFromSearchRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!searchParams.q) return;
-    setQ(searchParams.q);
+    setQ(searchParams.q ?? "");
   }, [searchParams.q]);
+
+  useEffect(() => {
+    if (searchParams.tab) {
+      setTab(searchParams.tab);
+    }
+  }, [searchParams.tab]);
 
   useEffect(() => {
     if (searchParams.atraso) {
@@ -106,7 +113,11 @@ function VencidosPage() {
   }, [searchParams.atraso]);
 
   useEffect(() => {
-    if (!searchParams.clienteId || openedFromSearchRef.current === searchParams.clienteId) return;
+    if (!searchParams.clienteId) {
+      openedFromSearchRef.current = null;
+      return;
+    }
+    if (openedFromSearchRef.current === searchParams.clienteId) return;
     const cliente = (clientes as any[]).find((c) => c.id === searchParams.clienteId) ||
                     (excluidos as any[]).find((c) => c.id === searchParams.clienteId);
     if (!cliente) return;
@@ -115,84 +126,47 @@ function VencidosPage() {
     setPagamentoFiltro("todos");
     setServidorFiltro("todos");
     setAtrasoFiltro("todos");
-    const d = diasParaVencer(cliente.data_vencimento);
-    if (cliente.deleted_at) {
-      setTab("excluidos");
-    } else if (d !== null && d < -365) {
-      setTab("arquivados");
-    } else {
-      setTab("vencidos");
-    }
+    setTab(cliente.deleted_at ? "excluidos" : "vencidos");
+    setHighlightedId(cliente.id);
     setPage(1);
   }, [clientes, excluidos, searchParams.clienteId, searchParams.q]);
 
   const applyFilters = (list: any[]) => list
     .filter((c: any) => pagamentoFiltro === "todos" || (c.status_pagamento ?? "devendo") === pagamentoFiltro)
     .filter((c: any) => servidorFiltro === "todos" || c.servidor_id === servidorFiltro)
-    .filter((c: any) => !q || [c.nome, c.telefone, c.mac, c.device, c.aplicativo, c.servidor?.nome]
-      .some((x) => String(x ?? "").toLowerCase().includes(q.toLowerCase())));
-
-  const sortByVenc = (a: any, b: any) => {
-    const diff = (diasParaVencer(b.data_vencimento) ?? 0) - (diasParaVencer(a.data_vencimento) ?? 0);
-    if (diff !== 0) return diff;
-    return String(a.nome ?? "").localeCompare(String(b.nome ?? ""), "pt-BR", { sensitivity: "base" });
-  };
+    .filter((c: any) => matchesClienteSearch(c, q));
 
   const vencidos = useMemo(() => {
     return applyFilters(
       (clientes as any[]).filter((c) => {
-        if (c.status === "cancelado" || c.status === "suspenso") return false;
+        if (!isClienteVencido(c)) return false;
         const d = diasParaVencer(c.data_vencimento);
-        const isArquivado = d !== null && d < -365;
-        if (isArquivado) return false;
-        const matchVenc = (d !== null && d < 0) || (c.status === "vencido" && (d === null || d < 0));
-        if (!matchVenc) return false;
         if (atrasoFiltro === "1d") return d === -1;
         if (atrasoFiltro === "2d") return d === -2;
-        if (atrasoFiltro === "mais2d") return d !== null && d < -2 && d >= -365;
+        if (atrasoFiltro === "mais2d") return d !== null && d < -2;
         return true;
       }),
-    ).sort(sortByVenc);
+    ).sort(sortClientesVencidos);
   }, [clientes, q, pagamentoFiltro, servidorFiltro, atrasoFiltro]);
 
   const statsVencidos = useMemo(() => {
-    const list = (clientes as any[]).filter((c) => {
-      if (c.status === "cancelado" || c.status === "suspenso") return false;
-      const d = diasParaVencer(c.data_vencimento);
-      const isArquivado = d !== null && d < -365;
-      if (isArquivado) return false;
-      return (d !== null && d < 0) || (c.status === "vencido" && (d === null || d < 0));
-    });
+    const list = (clientes as any[]).filter(isClienteVencido);
     const total = list.length;
-    const v1 = list.filter((c) => {
-      const d = diasParaVencer(c.data_vencimento);
-      return d === -1;
-    }).length;
-    const v2 = list.filter((c) => {
-      const d = diasParaVencer(c.data_vencimento);
-      return d === -2;
-    }).length;
+    const v1 = list.filter((c) => diasParaVencer(c.data_vencimento) === -1).length;
+    const v2 = list.filter((c) => diasParaVencer(c.data_vencimento) === -2).length;
     const vMais = list.filter((c) => {
       const d = diasParaVencer(c.data_vencimento);
-      return d !== null && d < -2 && d >= -365;
+      return d !== null && d < -2;
     }).length;
     return { total, v1, v2, vMais };
   }, [clientes]);
 
-  const arquivados = useMemo(() => {
-    return applyFilters(
-      (clientes as any[]).filter((c) => {
-        const d = diasParaVencer(c.data_vencimento);
-        const isMais365 = d !== null && d < -365;
-        const isInativo = c.status === "cancelado" || c.status === "suspenso";
-        return isMais365 || isInativo;
-      }),
-    ).sort((a: any, b: any) => (diasParaVencer(a.data_vencimento) ?? 0) - (diasParaVencer(b.data_vencimento) ?? 0));
-  }, [clientes, q, pagamentoFiltro, servidorFiltro]);
+  const excluidosLista = useMemo(
+    () => applyFilters(excluidos as any[]),
+    [excluidos, q, pagamentoFiltro, servidorFiltro],
+  );
 
-  const excluidosLista = useMemo(() => applyFilters(excluidos as any[]), [excluidos, q, pagamentoFiltro, servidorFiltro]);
-
-  const lista = tab === "vencidos" ? vencidos : tab === "arquivados" ? arquivados : excluidosLista;
+  const lista = tab === "vencidos" ? vencidos : excluidosLista;
   const total = lista.length;
   const loaded = Math.min(loadedCount, total);
   const totalPages = Math.max(1, Math.ceil(loaded / pageSize));
@@ -580,7 +554,7 @@ function VencidosPage() {
     }));
     const ws = XLSX.utils.json_to_sheet(data);
     const wb = XLSX.utils.book_new();
-    const sheetName = tab === "vencidos" ? "Vencidos" : tab === "arquivados" ? "Arquivados" : "Excluidos";
+    const sheetName = tab === "vencidos" ? "Vencidos" : "Excluidos";
     XLSX.utils.book_append_sheet(wb, ws, sheetName);
     XLSX.writeFile(wb, `${tab}-${new Date().toISOString().slice(0, 10)}.xlsx`);
   }
@@ -616,7 +590,7 @@ function VencidosPage() {
       qc.invalidateQueries();
       return;
     }
-    const alvo = tab === "vencidos" ? vencidos : arquivados;
+    const alvo = vencidos;
     if (alvo.length === 0) return;
     const ok = await confirmDialog({
       title: `Mover ${alvo.length} clientes para a lixeira?`,
@@ -633,8 +607,7 @@ function VencidosPage() {
   }
 
   const tabConfig: Record<SubTab, { title: string; sub: string; icon: any; tone: string; badgeClass: string; badgeText: string; headerBg: string }> = {
-    vencidos: { title: "Vencidos", sub: "Todos os clientes com pagamentos vencidos", icon: AlertTriangle, tone: "text-red-400", badgeClass: "bg-red-500/20 text-red-400 border border-red-500/40", badgeText: "VENCIDO", headerBg: "bg-red-500/10" },
-    arquivados: { title: "Arquivados", sub: "Clientes vencidos há mais de 365 dias, cancelados ou suspensos", icon: Archive, tone: "text-zinc-300", badgeClass: "bg-zinc-500/20 text-zinc-300 border border-zinc-500/40", badgeText: "ARQUIVADO", headerBg: "bg-zinc-500/10" },
+    vencidos: { title: "Vencidos", sub: "Todos os clientes com pagamentos vencidos, em ordem de dias de atraso", icon: AlertTriangle, tone: "text-red-400", badgeClass: "bg-red-500/20 text-red-400 border border-red-500/40", badgeText: "VENCIDO", headerBg: "bg-red-500/10" },
     excluidos: { title: "Excluídos", sub: "Clientes removidos manualmente — lixeira de segurança", icon: Trash2, tone: "text-orange-400", badgeClass: "bg-orange-500/20 text-orange-400 border border-orange-500/40", badgeText: "EXCLUÍDO", headerBg: "bg-orange-500/10" },
   };
   const cfg = tabConfig[tab] || tabConfig.vencidos;
@@ -668,23 +641,39 @@ function VencidosPage() {
         <StatCard label="Vencidos há 1 dia" value={statsVencidos.v1} icon={AlertTriangle} tone="orange" />
         <StatCard label="Vencidos há 2 dias" value={statsVencidos.v2} icon={AlertTriangle} tone="orange" />
         <StatCard label="Mais de 2 dias" value={statsVencidos.vMais} icon={AlertTriangle} tone="red" />
-        <StatCard label="Arquivados" value={arquivados.length} icon={Archive} tone="blue" />
+        <StatCard label="Excluídos" value={(excluidos as any[]).length} icon={Trash2} tone="orange" />
       </div>
 
       <Tabs value={tab} onValueChange={(v) => { setTab(v as SubTab); setPage(1); setLoadedCount(INITIAL_LOAD); }}>
         <TabsList>
           <TabsTrigger value="vencidos"><AlertTriangle className="h-4 w-4 mr-1"/> Vencidos ({statsVencidos.total})</TabsTrigger>
-          <TabsTrigger value="arquivados"><Archive className="h-4 w-4 mr-1"/> Arquivados ({arquivados.length})</TabsTrigger>
           <TabsTrigger value="excluidos"><Trash2 className="h-4 w-4 mr-1"/> Excluídos ({excluidosLista.length})</TabsTrigger>
         </TabsList>
       </Tabs>
 
       <Card className="p-3">
         <div className="flex flex-col md:flex-row gap-3">
-          <div className="relative flex-1">
-            <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nome, telefone, MAC, device, app..." className="pl-9" />
-          </div>
+          <UniversalClienteSearchInput
+            value={q}
+            onChange={(val) => {
+              setQ(val);
+              setHighlightedId(null);
+              setPage(1);
+            }}
+            currentArea="vencidos"
+            currentSubTab={tab}
+            excluidos={excluidos as any[]}
+            onSelectLocal={(cliente, destino) => {
+              setQ(cliente.nome ?? "");
+              setTab(destino.subTab ?? "vencidos");
+              setAtrasoFiltro("todos");
+              setPagamentoFiltro("todos");
+              setServidorFiltro("todos");
+              setHighlightedId(cliente.id);
+              setPage(1);
+            }}
+            className="flex-1"
+          />
           {tab === "vencidos" && (
             <Select value={atrasoFiltro} onValueChange={(v: any) => { setAtrasoFiltro(v); setPage(1); }}>
               <SelectTrigger className="md:w-48"><SelectValue placeholder="Atraso" /></SelectTrigger>
@@ -741,7 +730,7 @@ function VencidosPage() {
             </TableHeader>
             <TableBody>
               {paginated.map((c: any) => {
-                const dias = diasParaVencer(c.data_vencimento) ?? 0;
+                const dias = diasParaVencer(c.data_vencimento);
                 const custo = custoCliente(c, historico);
                 const lucro = Number(c.valor_pago) - custo;
                 const isExcluido = tab === "excluidos";
@@ -750,8 +739,19 @@ function VencidosPage() {
                 const creds = getClientCredentials(c);
                 const macOrLogin = creds.mac || creds.usuario || c.mac || "";
                 const deviceOrSenha = creds.device || creds.senha || c.device || "";
+                const statusBadge = isExcluido
+                  ? { cls: cfg.badgeClass, label: cfg.badgeText }
+                  : c.status === "cancelado" || c.status === "suspenso"
+                  ? { cls: `${statusMeta(c.status).color} border`, label: statusMeta(c.status).label }
+                  : { cls: cfg.badgeClass, label: cfg.badgeText };
                 return (
-                  <TableRow key={c.id} className="text-xs">
+                  <TableRow
+                    key={c.id}
+                    className={cn(
+                      "text-xs",
+                      highlightedId === c.id && "bg-primary/15 ring-1 ring-inset ring-primary/40"
+                    )}
+                  >
                     <TableCell className="font-medium">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <CopyableCell value={c.nome} />
@@ -792,10 +792,14 @@ function VencidosPage() {
                     <TableCell className="whitespace-nowrap">{formatDateBR(c.data_inicio)}</TableCell>
                     <TableCell className="whitespace-nowrap">{formatDateBR(c.data_vencimento)}</TableCell>
                     <TableCell>
-                      <Badge className={cfg.badgeClass}>{cfg.badgeText}</Badge>
+                      <Badge className={statusBadge.cls}>{statusBadge.label}</Badge>
                     </TableCell>
                     <TableCell className="text-red-400 font-bold whitespace-nowrap">
-                      {isExcluido ? (c.deleted_at ? formatDateTimeBR(c.deleted_at) : "-") : `${Math.abs(dias)}d`}
+                      {isExcluido
+                        ? (c.deleted_at ? formatDateTimeBR(c.deleted_at) : "-")
+                        : dias !== null && dias < 0
+                        ? `${Math.abs(dias)}d`
+                        : "-"}
                     </TableCell>
                     <TableCell>
                       <Badge className={c.status_pagamento === "pago" ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40" : "bg-red-500/20 text-red-400 border border-red-500/40"}>
@@ -929,7 +933,6 @@ function VencidosPage() {
                               </>
                             ) : (
                               <>
-                                <DropdownMenuItem onClick={() => remove(c.id)}><Archive className="h-4 w-4 mr-2"/>Arquivar</DropdownMenuItem>
                                 <DropdownMenuItem className="text-red-400 focus:text-red-400" onClick={() => remove(c.id)}><Trash2 className="h-4 w-4 mr-2"/>Excluir</DropdownMenuItem>
                               </>
                             )}
@@ -942,7 +945,22 @@ function VencidosPage() {
               })}
               {paginated.length === 0 && (
                 <TableRow><TableCell colSpan={15} className="text-center text-muted-foreground py-10">
-                  {tab === "vencidos" ? "Nenhum cliente vencido. 🎉" : tab === "arquivados" ? "Nenhum cliente arquivado." : "Nenhum cliente na lixeira."}
+                  <div>{tab === "vencidos" ? "Nenhum cliente vencido encontrado. 🎉" : "Nenhum cliente na lixeira."}</div>
+                  <UniversalCrossTabEmptyHint
+                    query={q}
+                    currentArea="vencidos"
+                    currentSubTab={tab}
+                    excluidos={excluidos as any[]}
+                    onSelectLocal={(cliente, destino) => {
+                      setQ(cliente.nome ?? "");
+                      setTab(destino.subTab ?? "vencidos");
+                      setAtrasoFiltro("todos");
+                      setPagamentoFiltro("todos");
+                      setServidorFiltro("todos");
+                      setHighlightedId(cliente.id);
+                      setPage(1);
+                    }}
+                  />
                 </TableCell></TableRow>
               )}
             </TableBody>
@@ -956,7 +974,7 @@ function VencidosPage() {
           onPageSizeChange={(v) => { setPageSize(v); setPage(1); }}
           onPageChange={setPage}
           onLoadMore={() => setLoadedCount((n) => Math.min(n + LOAD_STEP, total))}
-          label={tab === "vencidos" ? "clientes vencidos" : tab === "arquivados" ? "clientes arquivados" : "clientes excluídos"}
+          label={tab === "vencidos" ? "clientes vencidos" : "clientes excluídos"}
         />
       </Card>
 

@@ -30,7 +30,8 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { currencyBRL, diasParaVencer, formatDateBR, formatDateTimeBR, maskPhoneBR, statusMeta, whatsappLink } from "@/lib/iptv";
+import { currencyBRL, diasParaVencer, formatDateBR, formatDateTimeBR, getClienteDestino, maskPhoneBR, matchesClienteSearch, statusMeta, whatsappLink } from "@/lib/iptv";
+import { navigateToClienteDestino } from "@/components/universal-cliente-search-input";
 import { toast } from "sonner";
 import {
   copyComprovanteVencimentoImageToClipboard,
@@ -115,15 +116,8 @@ export function GlobalClienteSearch() {
   // Busca em memória com remoção de acentos e multi-token
   const inMemoryClientes = useMemo(() => {
     if (tokens.length === 0) return [];
-    return (allClientes as any[]).filter((c) => {
-      const haystack = normalizeText(
-        [c.nome, c.telefone, c.mac, c.device, c.aplicativo, c.observacao, c.servidor?.nome]
-          .filter(Boolean)
-          .join(" "),
-      );
-      return tokens.every((t) => haystack.includes(t));
-    }).slice(0, 15);
-  }, [allClientes, tokens]);
+    return (allClientes as any[]).filter((c) => matchesClienteSearch(c, q)).slice(0, 15);
+  }, [allClientes, tokens, q]);
 
   const inMemoryRevendedores = useMemo(() => {
     if (tokens.length === 0) return [];
@@ -298,24 +292,13 @@ export function GlobalClienteSearch() {
   }
 
   function localizacao(c: any) {
-    const dias = diasParaVencer(c.data_vencimento);
-    const st = statusEfetivo(c);
-    if (st === "cancelado") return { label: "Cancelados", to: "/clientes" as const };
-    if (dias === 0 && st !== "vencido") return { label: "Vencendo Hoje", to: "/clientes" as const };
-    if (dias === 1 && st !== "vencido") return { label: "Vence Amanhã", to: "/clientes" as const };
-    if (dias === 2 && st !== "vencido") return { label: "Vence em 2 dias", to: "/clientes" as const };
-    if (dias === -1) return { label: "Vencido há 1 dia", to: "/vencidos" as const };
-    if (dias === -2) return { label: "Vencido há 2 dias", to: "/vencidos" as const };
-    if ((dias !== null && dias < 0) || st === "vencido") return { label: "Vencidos", to: "/vencidos" as const };
-    return { label: "Clientes Ativos", to: "/clientes" as const };
+    const dest = getClienteDestino(c);
+    return { label: dest.label, to: dest.to, destino: dest };
   }
 
   function irParaCliente(c: any) {
-    const loc = localizacao(c);
-    navigate({
-      to: loc.to,
-      search: { q: c.nome, clienteId: c.id } as any,
-    });
+    const dest = getClienteDestino(c);
+    navigateToClienteDestino(navigate, c, dest);
     setQ("");
     setSelected(null);
   }

@@ -5,7 +5,7 @@ import { fetchFinanceiro } from "@/lib/faturamento";
 import { Link } from "@tanstack/react-router";
 import { StatCard } from "@/components/stat-card";
 import { Users, AlertTriangle, Clock, CalendarClock, DollarSign, TrendingUp, Wallet, Layers, RefreshCw, CreditCard, Package, Flame, Receipt, TrendingDown, Undo2, Handshake, Percent } from "lucide-react";
-import { currencyBRL, diasParaVencer } from "@/lib/iptv";
+import { currencyBRL, diasParaVencer, isClienteAtivo, isClienteVencido } from "@/lib/iptv";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Download } from "lucide-react";
@@ -154,17 +154,8 @@ function Dashboard() {
 
   const movsCredF = movsCred.filter((m: any) => afterCutoff(m.created_at));
 
-  const ativos = clientes.filter((c: any) => {
-    const d = diasParaVencer(c.data_vencimento);
-    return (d === null || d >= 0) && c.status !== "cancelado" && c.status !== "suspenso";
-  }).length;
-  const vencidos = clientes.filter((c: any) => {
-    if (c.status === "cancelado" || c.status === "suspenso") return false;
-    const d = diasParaVencer(c.data_vencimento);
-    const isArquivado = d !== null && d < -365;
-    if (isArquivado) return false;
-    return (d !== null && d < 0) || (c.status === "vencido" && (d === null || d < 0));
-  }).length;
+  const ativos = clientes.filter(isClienteAtivo).length;
+  const vencidos = clientes.filter(isClienteVencido).length;
   const total = ativos + vencidos;
   const hoje = clientes.filter((c: any) => diasParaVencer(c.data_vencimento) === 0).length;
   const amanha = clientes.filter((c: any) => diasParaVencer(c.data_vencimento) === 1).length;
@@ -172,17 +163,8 @@ function Dashboard() {
 
   const porServidor = servidores.map((s: any) => {
     const doServidor = clientes.filter((c: any) => c.servidor_id === s.id);
-    const ativos = doServidor.filter((c: any) => {
-      const d = diasParaVencer(c.data_vencimento);
-      return (d === null || d >= 0) && c.status !== "cancelado" && c.status !== "suspenso";
-    }).length;
-    const vencidos = doServidor.filter((c: any) => {
-      if (c.status === "cancelado" || c.status === "suspenso") return false;
-      const d = diasParaVencer(c.data_vencimento);
-      const isArquivado = d !== null && d < -365;
-      if (isArquivado) return false;
-      return (d !== null && d < 0) || (c.status === "vencido" && (d === null || d < 0));
-    }).length;
+    const ativos = doServidor.filter(isClienteAtivo).length;
+    const vencidos = doServidor.filter(isClienteVencido).length;
     return { nome: s.nome, qtd: doServidor.length, ativos, vencidos };
   });
 

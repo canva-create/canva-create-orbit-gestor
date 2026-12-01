@@ -298,4 +298,150 @@ export function getFaixaPrecoEsperada(dias: number, baseMensalCliente?: number):
         `Para ${meses} meses (${dias} dias), o valor esperado fica entre ${currencyBRL(min)} e ${currencyBRL(max)}. Valor digitado: ${currencyBRL(val)}.`,
     };
   }
+}
+
+export function isClienteAtivo(c: any): boolean {
+  if (!c || c.deleted_at) return false;
+  if (c.status === "cancelado" || c.status === "suspenso") return false;
+  const d = diasParaVencer(c.data_vencimento);
+  return (d === null && c.status !== "vencido") || (d !== null && d >= 0);
+}
+
+export function isClienteVencido(c: any): boolean {
+  if (!c || c.deleted_at) return false;
+  const d = diasParaVencer(c.data_vencimento);
+  return (d !== null && d < 0) || (c.status === "vencido" && (d === null || d < 0));
+}
+
+export function normalizeSearchText(v: any): string {
+  return String(v ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+export function matchesClienteSearch(c: any, query: string): boolean {
+  const normQ = normalizeSearchText(query).trim();
+  if (!normQ) return true;
+  const tokens = normQ.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return true;
+
+  const phoneDigits = String(c?.telefone ?? "").replace(/\D/g, "");
+  const phoneFormatted = c?.telefone ? maskPhoneBR(String(c.telefone)) : "";
+  const macCompact = String(c?.mac ?? "").replace(/[^a-zA-Z0-9]/g, "");
+  const haystack = normalizeSearchText(
+    [
+      c?.nome,
+      c?.telefone,
+      phoneDigits,
+      phoneFormatted,
+      c?.mac,
+      macCompact,
+      c?.device,
+      c?.aplicativo,
+      c?.observacao,
+      c?.servidor?.nome,
+    ]
+      .filter(Boolean)
+      .join(" "),
+  );
+
+  if (tokens.every((t) => haystack.includes(t))) return true;
+
+  // Permite buscar telefone digitado parcialmente com ou sem máscara (ex.: "(11) 97372")
+  if (/^[\d\s()+-]+$/.test(normQ)) {
+    const queryDigits = normQ.replace(/\D/g, "");
+    if (queryDigits.length >= 3 && phoneDigits.includes(queryDigits)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function sortClientesVencidos(a: any, b: any): number {
+  const da = diasParaVencer(a?.data_vencimento);
+  const db = diasParaVencer(b?.data_vencimento);
+  const aNeg = da !== null && da < 0;
+  const bNeg = db !== null && db < 0;
+  if (aNeg && bNeg) {
+    // 1 dia vencido (-1), 2 dias (-2), 3 dias (-3), ..., até o mais antigo
+    const diff = db! - da!;
+    if (diff !== 0) return diff;
+  } else if (aNeg !== bNeg) {
+    return aNeg ? -1 : 1;
+  }
+  return String(a?.nome ?? "").localeCompare(String(b?.nome ?? ""), "pt-BR", { sensitivity: "base" });
+}
+
+export type ClienteDestino = {
+  area: "clientes" | "vencidos";
+  to: "/clientes" | "/vencidos";
+  label: string;
+  subTab?: "vencidos" | "excluidos";
+  filtro?: string;
+  badgeClass: string;
+};
+
+export function getClienteDestino(c: any): ClienteDestino {
+  if (c?.deleted_at) {
+    return {
+      area: "vencidos",
+      to: "/vencidos",
+      subTab: "excluidos",
+      label: "Excluídos",
+      badgeClass: "bg-orange-500/15 text-orange-400 border-orange-500/30",
+    };
+  }
+  const d = diasParaVencer(c?.data_vencimento);
+  if (isClienteVencido(c)) {
+    const label =
+      d === -1
+        ? "Vencido há 1 dia"
+        : d === -2
+        ? "Vencido há 2 dias"
+        : d !== null && d < 0
+        ? `Vencido há ${Math.abs(d)} dias`
+        : "Clientes Vencidos";
+    return {
+      area: "vencidos",
+      to: "/vencidos",
+      subTab: "vencidos",
+      label,
+      badgeClass: "bg-red-500/15 text-red-400 border-red-500/30",
+    };
+  }
+  if (c?.status === "cancelado") {
+    return {
+      area: "clientes",
+      to: "/clientes",
+      filtro: "cancelado",
+      label: "Cancelados",
+      badgeClass: "bg-zinc-500/15 text-zinc-300 border-zinc-500/30",
+    };
+  }
+  if (c?.status === "suspenso") {
+    return {
+      area: "clientes",
+      to: "/clientes",
+      filtro: "suspenso",
+      label: "Suspensos",
+      badgeClass: "bg-blue-500/15 text-blue-400 border-blue-500/30",
+    };
+  }
+  const label =
+    d === 0
+      ? "Vence Hoje"
+      : d === 1
+      ? "Vence Amanhã"
+      : d === 2
+      ? "Vence em 2 dias"
+      : "Clientes Ativos";
+  return {
+    area: "clientes",
+    to: "/clientes",
+    filtro: "todos",
+    label,
+    badgeClass: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
+  };
 }

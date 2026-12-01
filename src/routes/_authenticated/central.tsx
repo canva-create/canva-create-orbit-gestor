@@ -13,7 +13,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Badge } from "@/components/ui/badge";
-import { currencyBRL, diasParaVencer } from "@/lib/iptv";
+import { currencyBRL, diasParaVencer, isClienteAtivo, isClienteVencido } from "@/lib/iptv";
 import { cn } from "@/lib/utils";
 import { ExportConsolidado } from "@/components/export-consolidado";
 import { RevendedoresPanorama } from "@/components/revendedores-panorama";
@@ -126,14 +126,8 @@ export function CentralGestao() {
     const porServidor = (servidores as any[])
       .map((s) => {
         const lista = (clientes as any[]).filter((c) => c.servidor_id === s.id);
-        const ativos = lista.filter((c) => { const dd = diasParaVencer(c.data_vencimento); return (dd === null || dd >= 0) && c.status !== "cancelado" && c.status !== "suspenso"; }).length;
-        const vencidos = lista.filter((c) => {
-          if (c.status === "cancelado" || c.status === "suspenso") return false;
-          const dd = diasParaVencer(c.data_vencimento);
-          const isArquivado = dd !== null && dd < -365;
-          if (isArquivado) return false;
-          return (dd !== null && dd < 0) || (c.status === "vencido" && (dd === null || dd < 0));
-        }).length;
+        const ativos = lista.filter(isClienteAtivo).length;
+        const vencidos = lista.filter(isClienteVencido).length;
         const novos30 = lista.filter((c) => c.created_at && new Date(c.created_at).getTime() >= trintaDias).length;
         const novos30ant = lista.filter((c) => {
           const t = c.created_at ? new Date(c.created_at).getTime() : 0;

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { fetchClientes } from "@/lib/queries";
-import { diasParaVencer } from "@/lib/iptv";
+import { diasParaVencer, isClienteAtivo, isClienteVencido } from "@/lib/iptv";
 import { cn } from "@/lib/utils";
 import { Link } from "@tanstack/react-router";
 import { Users, AlertTriangle, CalendarClock, CalendarDays, CalendarPlus, Clock, History } from "lucide-react";
@@ -41,12 +41,13 @@ export function IndicadoresBasePanel() {
   const { data: clientes = [] } = useQuery({ queryKey: ["clientes"], queryFn: fetchClientes });
 
   const lista = clientes as any[];
-  const dias = lista.map((c) => ({ c, d: diasParaVencer(c.data_vencimento) }));
 
-  const ativos = dias.filter(({ c, d }) => (d === null || d >= 0) && c.status !== "cancelado" && c.status !== "suspenso" && c.status !== "vencido").length;
-  const vencidos = dias.filter(({ c, d }) => c.status !== "cancelado" && c.status !== "suspenso" && ((d !== null && d < 0) || (c.status === "vencido" && (d === null || d < 0)))).length;
-  const venceuHa = (n: number) => dias.filter(({ c, d }) => c.status !== "cancelado" && c.status !== "suspenso" && d === -n).length;
-  const venceEm = (n: number) => dias.filter(({ c, d }) => c.status !== "cancelado" && c.status !== "suspenso" && c.status !== "vencido" && d === n).length;
+  const ativos = lista.filter(isClienteAtivo).length;
+  const vencidos = lista.filter(isClienteVencido).length;
+  const venceuHa = (n: number) =>
+    lista.filter((c) => isClienteVencido(c) && diasParaVencer(c.data_vencimento) === -n).length;
+  const venceEm = (n: number) =>
+    lista.filter((c) => isClienteAtivo(c) && diasParaVencer(c.data_vencimento) === n).length;
 
   const total = Math.max(1, ativos + vencidos);
 

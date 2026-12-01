@@ -9,20 +9,21 @@ import { fetchClientes, fetchServidores, fetchHistorico } from "@/lib/queries";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuLabel, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { Plus, Search, Pencil, Trash2, Copy, RefreshCw, CalendarPlus, MessageCircle, FileText, Eye, Download, Upload, Users, ClipboardCopy, FileDown, DollarSign as DollarIcon, Trash, Send, MoreVertical, Smartphone, Phone, User, Archive, Columns3, Undo2, ExternalLink, Globe } from "lucide-react";
+import { Plus, Search, Pencil, Trash2, Copy, RefreshCw, CalendarPlus, MessageCircle, FileText, Eye, Download, Upload, Users, ClipboardCopy, FileDown, DollarSign as DollarIcon, Trash, Send, MoreVertical, Smartphone, Phone, User, Columns3, Undo2, ExternalLink, Globe } from "lucide-react";
 import { fetchAplicativosCatalogo, fetchAplicativosSites, findAppSiteUrl } from "@/lib/aplicativos";
 import { useMemo, useRef, useState } from "react";
-import { addDaysISO, currencyBRL, diasParaVencer, formatDateBR, formatDateTimeBR, maskPhoneBR, statusMeta, toISODate, whatsappLink } from "@/lib/iptv";
+import { addDaysISO, currencyBRL, diasParaVencer, formatDateBR, formatDateTimeBR, isClienteAtivo, maskPhoneBR, matchesClienteSearch, statusMeta, toISODate, whatsappLink } from "@/lib/iptv";
 import { ClienteDialog } from "@/components/cliente-dialog";
 import { AcrescentarDiasDialog } from "@/components/acrescentar-dias-dialog";
 import { reverterUltimaRenovacao } from "@/lib/reverter-renovacao";
 import { FichaClienteDialog } from "@/components/ficha-cliente-dialog";
+import { UniversalClienteSearchInput, UniversalCrossTabEmptyHint } from "@/components/universal-cliente-search-input";
+import { cn } from "@/lib/utils";
 import {
   copyComprovanteVencimentoImageToClipboard,
   exportComprovanteVencimentoPNG,
@@ -147,7 +148,7 @@ function ClientesPage() {
   }, [servidores]);
   const [q, setQ] = useState(searchParams.q ?? "");
   useEffect(() => {
-    if (searchParams.q) setQ(searchParams.q);
+    setQ(searchParams.q ?? "");
   }, [searchParams.q]);
   const [filtro, setFiltro] = useState(searchParams.filtro ?? "todos");
   useEffect(() => {
@@ -200,48 +201,49 @@ function ClientesPage() {
   }
   const colunasVisiveis = COLUNAS_TABELA.filter(showCol).length;
   const [deleteAllProgress, setDeleteAllProgress] = useState<{ total: number; done: number; display: number } | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const openedFromSearchRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!searchParams.clienteId || openedFromSearchRef.current === searchParams.clienteId) return;
+    if (!searchParams.clienteId) {
+      openedFromSearchRef.current = null;
+      return;
+    }
+    if (openedFromSearchRef.current === searchParams.clienteId) return;
     const cliente = (clientes as any[]).find((c) => c.id === searchParams.clienteId);
     if (!cliente) return;
     openedFromSearchRef.current = searchParams.clienteId;
     setQ(cliente.nome ?? searchParams.q ?? "");
-    setFiltro("todos");
+    const targetFiltro =
+      searchParams.filtro && searchParams.filtro !== "todos"
+        ? searchParams.filtro
+        : cliente.status === "cancelado"
+        ? "cancelado"
+        : cliente.status === "suspenso"
+        ? "suspenso"
+        : isClienteAtivo(cliente)
+        ? "todos"
+        : "todos_cadastros";
+    setFiltro(targetFiltro);
     setServidorFiltro("todos");
+    setHighlightedId(cliente.id);
     setPage(1);
-  }, [clientes, searchParams.clienteId, searchParams.q]);
+  }, [clientes, searchParams.clienteId, searchParams.q, searchParams.filtro]);
 
   const clientesAtivos = useMemo(
-    () => (clientes as any[]).filter((c: any) => {
-      const d = diasParaVencer(c.data_vencimento);
-      if (c.status === "cancelado" || c.status === "suspenso") return false;
-      return (d === null && c.status !== "vencido") || (d !== null && d >= 0);
-    }),
+    () => (clientes as any[]).filter(isClienteAtivo),
     [clientes]
   );
 
   const filtered = useMemo(() => {
-    const normalize = (s: any) =>
-      String(s ?? "")
-        .toLowerCase()
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "");
-    const tokens = normalize(q).split(/\s+/).filter(Boolean);
-
-    const baseSource = (filtro === "cancelado" || filtro === "suspenso")
-      ? (clientes as any[])
-      : clientesAtivos;
+    const baseSource =
+      filtro === "cancelado" || filtro === "suspenso" || filtro === "todos_cadastros"
+        ? (clientes as any[])
+        : clientesAtivos;
 
     return baseSource.filter((c: any) => {
       const dias = diasParaVencer(c.data_vencimento);
-      const haystack = normalize(
-        [c.nome, c.telefone, c.mac, c.device, c.aplicativo, c.observacao, c.servidor?.nome]
-          .filter(Boolean)
-          .join(" "),
-      );
-      const matchQ = tokens.length === 0 || tokens.every((t) => haystack.includes(t));
+      const matchQ = matchesClienteSearch(c, q);
       const matchServ = servidorFiltro === "todos" || c.servidor_id === servidorFiltro;
       let matchF = true;
       if (filtro === "ativos") matchF = (dias === null || dias > 0) && c.status !== "cancelado" && c.status !== "suspenso";
@@ -252,6 +254,7 @@ function ClientesPage() {
       else if (filtro === "devendo") matchF = c.status_pagamento === "devendo" && c.status !== "cancelado" && c.status !== "suspenso";
       else if (filtro === "cancelado") matchF = c.status === "cancelado";
       else if (filtro === "suspenso") matchF = c.status === "suspenso";
+      else if (filtro === "todos_cadastros") matchF = true;
       else if (filtro === "todos") {
         matchF = (dias === null || dias >= 0) && c.status !== "cancelado" && c.status !== "suspenso";
       }
@@ -1281,10 +1284,24 @@ function ClientesPage() {
       </div>
 
       <Card className="p-2 flex flex-wrap gap-2 items-center">
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar por nome, telefone, MAC, device, app..." className="pl-9 h-9" />
-        </div>
+        <UniversalClienteSearchInput
+          value={q}
+          onChange={(val) => {
+            setQ(val);
+            setHighlightedId(null);
+            setPage(1);
+          }}
+          currentArea="clientes"
+          onSelectLocal={(cliente, destino) => {
+            setQ(cliente.nome ?? "");
+            setFiltro(destino.filtro ?? "todos");
+            setServidorFiltro("todos");
+            setHighlightedId(cliente.id);
+            setPage(1);
+          }}
+          className="flex-1 min-w-[200px]"
+          inputClassName="h-9"
+        />
         <Select value={filtro} onValueChange={setFiltro}>
           <SelectTrigger className="w-[190px] h-9"><SelectValue/></SelectTrigger>
           <SelectContent>
@@ -1374,7 +1391,13 @@ function ClientesPage() {
                 const macOrLogin = creds.mac || creds.usuario || c.mac || "";
                 const deviceOrSenha = creds.device || creds.senha || c.device || "";
                 return (
-                  <TableRow key={c.id} className="text-xs">
+                  <TableRow
+                    key={c.id}
+                    className={cn(
+                      "text-xs",
+                      highlightedId === c.id && "bg-primary/15 ring-1 ring-inset ring-primary/40"
+                    )}
+                  >
                     {selectionMode && (
                       <TableCell className="w-8">
                         <input
@@ -1572,7 +1595,6 @@ function ClientesPage() {
                             <DropdownMenuItem disabled={!c.telefone} onClick={() => window.open(whatsappLink(c.telefone), "_blank")}><MessageCircle className="h-4 w-4 mr-2"/>Abrir WhatsApp</DropdownMenuItem>
                             
                             <DropdownMenuSeparator />
-                            <DropdownMenuItem onClick={() => remove(c.id)}><Archive className="h-4 w-4 mr-2"/>Arquivar</DropdownMenuItem>
                             <DropdownMenuItem className="text-red-400 focus:text-red-400" onClick={() => remove(c.id)}><Trash2 className="h-4 w-4 mr-2"/>Excluir</DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
@@ -1582,7 +1604,20 @@ function ClientesPage() {
                 );
               })}
               {pageItems.length === 0 && (
-                <TableRow><TableCell colSpan={colunasVisiveis + (selectionMode ? 3 : 2)} className="text-center text-muted-foreground py-10">Nenhum cliente encontrado.</TableCell></TableRow>
+                <TableRow><TableCell colSpan={colunasVisiveis + (selectionMode ? 3 : 2)} className="text-center text-muted-foreground py-10">
+                  <div>Nenhum cliente encontrado em Clientes Ativos.</div>
+                  <UniversalCrossTabEmptyHint
+                    query={q}
+                    currentArea="clientes"
+                    onSelectLocal={(cliente, destino) => {
+                      setQ(cliente.nome ?? "");
+                      setFiltro(destino.filtro ?? "todos");
+                      setServidorFiltro("todos");
+                      setHighlightedId(cliente.id);
+                      setPage(1);
+                    }}
+                  />
+                </TableCell></TableRow>
               )}
             </TableBody>
           </Table>

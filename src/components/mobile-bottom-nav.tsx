@@ -9,7 +9,7 @@ import {
 import { useSidebar } from "@/components/ui/sidebar";
 import { useQuery } from "@tanstack/react-query";
 import { fetchClientes } from "@/lib/queries";
-import { diasParaVencer } from "@/lib/iptv";
+import { isClienteAtivo, isClienteVencido } from "@/lib/iptv";
 import { useMemo } from "react";
 import { cn } from "@/lib/utils";
 
@@ -22,27 +22,11 @@ export function MobileBottomNav() {
   });
 
   const countAtivos = useMemo(() => {
-    return (clientes as any[]).filter((c) => {
-      const d = diasParaVencer(c.data_vencimento);
-      return (
-        (d === null || d >= 0) &&
-        c.status !== "cancelado" &&
-        c.status !== "suspenso"
-      );
-    }).length;
+    return (clientes as any[]).filter(isClienteAtivo).length;
   }, [clientes]);
 
   const countVencidos = useMemo(() => {
-    return (clientes as any[]).filter((c) => {
-      if (c.status === "cancelado" || c.status === "suspenso") return false;
-      const d = diasParaVencer(c.data_vencimento);
-      const isArquivado = d !== null && d < -365;
-      if (isArquivado) return false;
-      return (
-        (d !== null && d < 0) ||
-        (c.status === "vencido" && (d === null || d < 0))
-      );
-    }).length;
+    return (clientes as any[]).filter(isClienteVencido).length;
   }, [clientes]);
 
   const navItems = [

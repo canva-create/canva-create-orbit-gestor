@@ -35,7 +35,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { diasParaVencer, formatDateBR, formatDateTimeBR, maskPhoneBR } from "@/lib/iptv";
+import { diasParaVencer, formatDateBR, formatDateTimeBR, isClienteAtivo, isClienteVencido, maskPhoneBR } from "@/lib/iptv";
 import { reportHeaderLines } from "@/lib/app-version";
 import { logAudit } from "@/lib/audit";
 import { extrairNomeBaseCliente } from "@/lib/comprovante-vencimento-generator";
@@ -267,23 +267,17 @@ export function ExportarClientesDialog({
 
     listClientes.forEach((c: any) => {
       const d = diasParaVencer(c.data_vencimento);
-      const isExcluido = c.status === "cancelado" || !!c.deleted_at;
-      const isSuspenso = c.status === "suspenso";
       const isPago = c.status_pagamento === "pago";
       const isDevendo = c.status_pagamento === "devendo";
 
-      if (!isExcluido && !isSuspenso) {
-        if (d === null || d >= 0) {
-          ativos++;
-        }
+      if (isClienteAtivo(c)) {
+        ativos++;
         if (d !== null && d > 0) {
           emDia++;
         }
-        if (d !== null && d < 0) {
-          vencidos++;
-        } else if (c.status === "vencido") {
-          vencidos++;
-        }
+      }
+      if (isClienteVencido(c)) {
+        vencidos++;
       }
 
       if (isPago) pagos++;
