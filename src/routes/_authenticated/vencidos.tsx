@@ -22,6 +22,7 @@ import { AcrescentarDiasDialog } from "@/components/acrescentar-dias-dialog";
 import { reverterUltimaRenovacao } from "@/lib/reverter-renovacao";
 import { FichaClienteDialog } from "@/components/ficha-cliente-dialog";
 import { UniversalClienteSearchInput, UniversalCrossTabEmptyHint } from "@/components/universal-cliente-search-input";
+import { ValidadeDiasPill, VencimentoCopyPill } from "@/components/cliente-search-result-row";
 import { cn } from "@/lib/utils";
 import {
   copyComprovanteVencimentoImageToClipboard,
@@ -789,17 +790,23 @@ function VencidosPage() {
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap">{formatDateBR(c.data_inicio)}</TableCell>
-                    <TableCell className="whitespace-nowrap">{formatDateBR(c.data_vencimento)}</TableCell>
+                    <TableCell className="whitespace-nowrap tabular-nums text-muted-foreground">{formatDateBR(c.data_inicio)}</TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <VencimentoCopyPill dataVencimento={c.data_vencimento} />
+                    </TableCell>
                     <TableCell>
                       <Badge className={statusBadge.cls}>{statusBadge.label}</Badge>
                     </TableCell>
-                    <TableCell className="text-red-400 font-bold whitespace-nowrap">
-                      {isExcluido
-                        ? (c.deleted_at ? formatDateTimeBR(c.deleted_at) : "-")
-                        : dias !== null && dias < 0
-                        ? `${Math.abs(dias)}d`
-                        : "-"}
+                    <TableCell className="whitespace-nowrap">
+                      {isExcluido ? (
+                        <span className="text-orange-400 font-semibold tabular-nums">
+                          {c.deleted_at ? formatDateTimeBR(c.deleted_at) : "-"}
+                        </span>
+                      ) : dias !== null && dias < 0 ? (
+                        <ValidadeDiasPill dataVencimento={c.data_vencimento} showVerboseVencido />
+                      ) : (
+                        "-"
+                      )}
                     </TableCell>
                     <TableCell>
                       <Badge className={c.status_pagamento === "pago" ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40" : "bg-red-500/20 text-red-400 border border-red-500/40"}>

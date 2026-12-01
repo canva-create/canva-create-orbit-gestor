@@ -23,6 +23,7 @@ import { AcrescentarDiasDialog } from "@/components/acrescentar-dias-dialog";
 import { reverterUltimaRenovacao } from "@/lib/reverter-renovacao";
 import { FichaClienteDialog } from "@/components/ficha-cliente-dialog";
 import { UniversalClienteSearchInput, UniversalCrossTabEmptyHint } from "@/components/universal-cliente-search-input";
+import { ValidadeDiasPill, VencimentoCopyPill } from "@/components/cliente-search-result-row";
 import { cn } from "@/lib/utils";
 import {
   copyComprovanteVencimentoImageToClipboard,
@@ -1456,8 +1457,12 @@ function ClientesPage() {
                         </div>
                       </TableCell>
                     )}
-                    {showCol("Início") && <TableCell className="whitespace-nowrap">{formatDateBR(c.data_inicio)}</TableCell>}
-                    {showCol("Vencimento") && <TableCell className="whitespace-nowrap">{formatDateBR(c.data_vencimento)}</TableCell>}
+                    {showCol("Início") && <TableCell className="whitespace-nowrap tabular-nums text-muted-foreground">{formatDateBR(c.data_inicio)}</TableCell>}
+                    {showCol("Vencimento") && (
+                      <TableCell className="whitespace-nowrap">
+                        <VencimentoCopyPill dataVencimento={c.data_vencimento} />
+                      </TableCell>
+                    )}
                     {showCol("Status") && <TableCell className="whitespace-nowrap">{(() => {
                       let cls = `${sm.color} border`;
                       let label: string = sm.label;
@@ -1470,9 +1475,11 @@ function ClientesPage() {
                       }
                       return <Badge className={`${cls} text-[10px] px-1.5 py-0.5 font-semibold whitespace-nowrap`}>{label}</Badge>;
                     })()}</TableCell>}
-                    {showCol("Dias") && <TableCell className={`font-bold whitespace-nowrap ${dias === null ? "" : dias < 0 ? "text-red-400" : dias <= 3 ? "text-orange-400" : "text-emerald-400"}`}>
-                      {dias === null ? "-" : `${dias}d`}
-                    </TableCell>}
+                    {showCol("Dias") && (
+                      <TableCell className="whitespace-nowrap">
+                        <ValidadeDiasPill dataVencimento={c.data_vencimento} />
+                      </TableCell>
+                    )}
                     {showCol("Pgto") && <TableCell className="whitespace-nowrap">
                       <Badge className={`${c.status_pagamento === "pago" ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40" : "bg-red-500/20 text-red-400 border border-red-500/40"} text-[10px] px-1.5 py-0.5 font-semibold whitespace-nowrap`}>
                         {c.status_pagamento === "pago" ? "PAGO" : "DEVENDO"}

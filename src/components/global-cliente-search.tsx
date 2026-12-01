@@ -16,7 +16,6 @@ import {
   User,
   Phone,
   Server,
-  Calendar,
   DollarSign,
   History,
   MessageCircle,
@@ -32,6 +31,7 @@ import { currencyBRL, diasParaVencer, formatDateBR, formatDateTimeBR, getCliente
 import { navigateToClienteDestino } from "@/components/universal-cliente-search-input";
 import {
   ClienteSearchResultRow,
+  ClienteValidadeBanner,
   copiarCampoCliente,
   copiarComprovanteCliente,
   useViewportBalloonLayout,
@@ -485,7 +485,6 @@ export function GlobalClienteSearch() {
           {selected && (() => {
             const st = statusMeta(statusEfetivo(selected));
             const loc = localizacao(selected);
-            const dias = diasParaVencer(selected.data_vencimento);
             const creds = getClientCredentials(selected);
             const contasVinculadas = encontrarContasVinculadas(selected, allClientes, true);
             const isMulti = contasVinculadas.length > 1;
@@ -516,12 +515,12 @@ export function GlobalClienteSearch() {
                   </DialogDescription>
                 </DialogHeader>
 
+                <ClienteValidadeBanner cliente={selected} variant="hero" />
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-sm">
                   <Info icon={Phone} label="Telefone" value={selected.telefone ? maskPhoneBR(selected.telefone) : "-"} copyValue={selected.telefone} />
                   <Info icon={Server} label="Servidor" value={selected.servidor?.nome || "-"} copyValue={selected.servidor?.nome} />
                   <Info icon={Tv} label="Aplicativo" value={selected.aplicativo || "-"} copyValue={selected.aplicativo} />
-                  <Info icon={Calendar} label="Data de início" value={formatDateBR(selected.data_inicio)} copyValue={selected.data_inicio ? formatDateBR(selected.data_inicio) : ""} />
-                  <Info icon={Calendar} label="Vencimento" value={`${formatDateBR(selected.data_vencimento)}${dias !== null ? ` (${dias >= 0 ? `+${dias}` : dias}d)` : ""}`} copyValue={selected.data_vencimento ? formatDateBR(selected.data_vencimento) : ""} />
                   <Info icon={DollarSign} label="Valor pago" value={currencyBRL(selected.valor_pago)} />
                   <Info icon={DollarSign} label="Custo" value={currencyBRL(selected.servidor?.custo_mensal ?? selected.custo_snapshot ?? 0)} />
                   <Info label="Pagamento" value={selected.status_pagamento === "pago" ? "Pago" : "Devendo"} />

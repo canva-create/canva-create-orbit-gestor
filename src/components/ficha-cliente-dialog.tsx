@@ -10,6 +10,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { FileText, FileImage, Copy, Users, ShieldCheck, CheckCircle2, Clock, ExternalLink } from "lucide-react";
 import { fetchAplicativosCatalogo, fetchAplicativosSites, findAppSiteUrl } from "@/lib/aplicativos";
 import { currencyBRL, diasParaVencer, formatDateBR, formatDateTimeBR, maskPhoneBR } from "@/lib/iptv";
+import { ClienteValidadeBanner } from "@/components/cliente-search-result-row";
 import { custoCliente } from "@/lib/creditos";
 import { toast } from "sonner";
 import {
@@ -293,6 +294,7 @@ export function FichaClienteDialog({ open, onOpenChange, cliente, historico }: P
                   {cliente.status?.toUpperCase() || "ATIVO"}
                 </Badge>
               </div>
+              <ClienteValidadeBanner cliente={cliente} variant="hero" className="mb-3" />
               <h4 className="text-xs font-semibold text-primary uppercase tracking-wider mb-2">Dados do Plano</h4>
               <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
                 {geralClienteRows.map(([k, v]) => <Info key={k} label={k} value={v} />)}
@@ -367,6 +369,8 @@ export function FichaClienteDialog({ open, onOpenChange, cliente, historico }: P
                   <div className="text-sm font-bold text-purple-500">{margemPct}</div>
                 </div>
               </div>
+
+              <ClienteValidadeBanner cliente={cliente} variant="hero" className="mb-3" />
 
               <h4 className="text-xs font-semibold text-primary uppercase tracking-wider mb-2">Dados Operacionais</h4>
               <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">

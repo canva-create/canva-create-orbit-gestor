@@ -444,4 +444,98 @@ export function getClienteDestino(c: any): ClienteDestino {
     label,
     badgeClass: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
   };
+}
+
+export type ValidadeMeta = {
+  dias: number | null;
+  dataFormatada: string;
+  validadeLabel: string;
+  validadeCurta: string;
+  validadeCopia: string;
+  tone: "expired" | "today" | "soon" | "active" | "none";
+  boxClass: string;
+  dateTextClass: string;
+  pillClass: string;
+  accentBorderClass: string;
+};
+
+export function getValidadeMeta(dataVenc: string | Date | null | undefined): ValidadeMeta {
+  const dias = diasParaVencer(dataVenc);
+  const dataFormatada = formatDateBR(dataVenc);
+
+  if (dias === null) {
+    return {
+      dias: null,
+      dataFormatada,
+      validadeLabel: "Sem vencimento",
+      validadeCurta: "-",
+      validadeCopia: "Sem vencimento",
+      tone: "none",
+      boxClass: "border-border/60 bg-muted/30",
+      dateTextClass: "text-muted-foreground",
+      pillClass: "border-border/60 bg-muted/50 text-muted-foreground",
+      accentBorderClass: "border-l-border",
+    };
+  }
+
+  if (dias < 0) {
+    const abs = Math.abs(dias);
+    const diaPalavra = abs === 1 ? "dia" : "dias";
+    return {
+      dias,
+      dataFormatada,
+      validadeLabel: `Vencido há ${abs} ${diaPalavra}`,
+      validadeCurta: `${abs}d vencido`,
+      validadeCopia: `Vencido há ${abs} ${diaPalavra}`,
+      tone: "expired",
+      boxClass: "border-red-500/50 bg-red-500/10",
+      dateTextClass: "text-red-500 dark:text-red-300",
+      pillClass: "border-red-500/50 bg-red-500/20 text-red-500 dark:text-red-300",
+      accentBorderClass: "border-l-red-500",
+    };
+  }
+
+  if (dias === 0) {
+    return {
+      dias,
+      dataFormatada,
+      validadeLabel: "Vence hoje",
+      validadeCurta: "HOJE",
+      validadeCopia: "Vence hoje",
+      tone: "today",
+      boxClass: "border-amber-500/60 bg-amber-500/15",
+      dateTextClass: "text-amber-600 dark:text-amber-300",
+      pillClass: "border-amber-500/60 bg-amber-500/20 text-amber-600 dark:text-amber-300",
+      accentBorderClass: "border-l-amber-500",
+    };
+  }
+
+  if (dias <= 3) {
+    const diaPalavra = dias === 1 ? "dia" : "dias";
+    return {
+      dias,
+      dataFormatada,
+      validadeLabel: dias === 1 ? "Falta 1 dia (amanhã)" : `Faltam ${dias} ${diaPalavra}`,
+      validadeCurta: `${dias}d`,
+      validadeCopia: `${dias} ${diaPalavra}`,
+      tone: "soon",
+      boxClass: "border-orange-500/55 bg-orange-500/10",
+      dateTextClass: "text-orange-500 dark:text-orange-300",
+      pillClass: "border-orange-500/50 bg-orange-500/20 text-orange-500 dark:text-orange-300",
+      accentBorderClass: "border-l-orange-500",
+    };
+  }
+
+  return {
+    dias,
+    dataFormatada,
+    validadeLabel: `Faltam ${dias} dias`,
+    validadeCurta: `${dias}d`,
+    validadeCopia: `${dias} dias`,
+    tone: "active",
+    boxClass: "border-emerald-500/45 bg-emerald-500/10",
+    dateTextClass: "text-emerald-600 dark:text-emerald-300",
+    pillClass: "border-emerald-500/45 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300",
+    accentBorderClass: "border-l-emerald-500",
+  };
 }

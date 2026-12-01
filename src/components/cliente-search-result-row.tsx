@@ -1,8 +1,10 @@
 import { useEffect, useState, type RefObject } from "react";
 import {
   ArrowRight,
+  Calendar,
   Check,
   ClipboardCopy,
+  Clock,
   Copy,
   Eye,
   KeyRound,
@@ -23,8 +25,9 @@ import {
   montarTextoCredenciais,
 } from "@/lib/comprovante-vencimento-generator";
 import {
-  diasParaVencer,
   formatDateBR,
+  formatDateTimeBR,
+  getValidadeMeta,
   isClienteAtivo,
   isClienteVencido,
   maskPhoneBR,
@@ -163,6 +166,21 @@ export async function copiarComprovanteCliente(
   }
 }
 
+function useCopyFeedback() {
+  const [copied, setCopied] = useState(false);
+
+  async function triggerCopy(value: string, label: string, e?: React.MouseEvent) {
+    e?.stopPropagation();
+    const ok = await copiarCampoCliente(value, label);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    }
+  }
+
+  return { copied, triggerCopy };
+}
+
 function CopyChip({
   label,
   value,
@@ -176,21 +194,12 @@ function CopyChip({
   icon?: React.ReactNode;
   className?: string;
 }) {
-  const [copied, setCopied] = useState(false);
-
-  async function handleCopy(e: React.MouseEvent) {
-    e.stopPropagation();
-    const ok = await copiarCampoCliente(copyValue ?? value, label);
-    if (ok) {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1200);
-    }
-  }
+  const { copied, triggerCopy } = useCopyFeedback();
 
   return (
     <button
       type="button"
-      onClick={handleCopy}
+      onClick={(e) => void triggerCopy(copyValue ?? value, label, e)}
       title={`Copiar ${label}: ${value}`}
       className={cn(
         "inline-flex items-center gap-1 rounded-md border border-border/60 bg-background/70 hover:bg-accent hover:border-primary/40 px-2 py-0.5 text-xs transition-colors cursor-pointer max-w-full",
@@ -208,6 +217,267 @@ function CopyChip({
         <Copy className="h-3 w-3 opacity-60 shrink-0" />
       )}
     </button>
+  );
+}
+
+function DateHighlightButton({
+  icon,
+  label,
+  value,
+  copyValue,
+  containerClassName,
+  valueClassName,
+  title,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  copyValue?: string;
+  containerClassName?: string;
+  valueClassName?: string;
+  title?: string;
+}) {
+  const { copied, triggerCopy } = useCopyFeedback();
+  const targetCopy = (copyValue ?? value).trim();
+  const canCopy = Boolean(targetCopy && targetCopy !== "-");
+
+  if (!canCopy) {
+    return (
+      <div
+        className={cn(
+          "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 max-w-full",
+          containerClassName
+        )}
+      >
+        {icon}
+        <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground shrink-0">
+          {label}:
+        </span>
+        <span className={cn("font-bold tabular-nums truncate", valueClassName)}>
+          {value}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={(e) => void triggerCopy(targetCopy, label, e)}
+      title={title ?? `Copiar ${label}: ${value}`}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 transition-colors cursor-pointer max-w-full hover:brightness-110",
+        containerClassName
+      )}
+    >
+      {icon}
+      <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground shrink-0">
+        {label}:
+      </span>
+      <span className={cn("font-extrabold tabular-nums truncate", valueClassName)}>
+        {value}
+      </span>
+      {copied ? (
+        <Check className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+      ) : (
+        <Copy className="h-3 w-3 opacity-70 shrink-0" />
+      )}
+    </button>
+  );
+}
+
+export function VencimentoCopyPill({
+  dataVencimento,
+}: {
+  dataVencimento: string | Date | null | undefined;
+}) {
+  const validade = getValidadeMeta(dataVencimento);
+  const { copied, triggerCopy } = useCopyFeedback();
+
+  if (!dataVencimento) return <>-</>;
+
+  return (
+    <button
+      type="button"
+      onClick={(e) => void triggerCopy(validade.dataFormatada, "Vencimento", e)}
+      title={`Copiar vencimento (${validade.dataFormatada} • ${validade.validadeLabel})`}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-extrabold tabular-nums transition-colors hover:brightness-110 cursor-pointer whitespace-nowrap",
+        validade.boxClass,
+        validade.dateTextClass
+      )}
+    >
+      <Calendar className="h-3 w-3 shrink-0" />
+      <span>{validade.dataFormatada}</span>
+      {copied ? (
+        <Check className="h-3 w-3 text-emerald-400 shrink-0" />
+      ) : (
+        <Copy className="h-2.5 w-2.5 opacity-60 shrink-0" />
+      )}
+    </button>
+  );
+}
+
+export function ValidadeDiasPill({
+  dataVencimento,
+  showVerboseVencido = false,
+}: {
+  dataVencimento: string | Date | null | undefined;
+  showVerboseVencido?: boolean;
+}) {
+  const validade = getValidadeMeta(dataVencimento);
+  if (validade.dias === null) return <>-</>;
+
+  const text =
+    showVerboseVencido && validade.dias < 0
+      ? (() => {
+          const abs = Math.abs(validade.dias);
+          return `${abs} ${abs === 1 ? "dia" : "dias"}`;
+        })()
+      : validade.dias === 0
+      ? "HOJE"
+      : `${validade.dias}d`;
+
+  return (
+    <span
+      title={validade.validadeLabel}
+      className={cn(
+        "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-extrabold tabular-nums whitespace-nowrap",
+        validade.pillClass
+      )}
+    >
+      <Clock className="h-3 w-3 shrink-0" />
+      <span>{text}</span>
+    </span>
+  );
+}
+
+export function ClienteValidadeBanner({
+  cliente,
+  variant = "compact",
+  className,
+}: {
+  cliente: any;
+  variant?: "compact" | "hero";
+  className?: string;
+}) {
+  const validade = getValidadeMeta(cliente?.data_vencimento);
+
+  if (variant === "hero") {
+    return (
+      <div
+        className={cn(
+          "rounded-xl border-2 p-3 sm:p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-2.5",
+          validade.boxClass,
+          className
+        )}
+      >
+        <div className="flex flex-col gap-1">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+            Data de Vencimento
+          </span>
+          <DateHighlightButton
+            icon={<Calendar className={cn("h-4 w-4 shrink-0", validade.dateTextClass)} />}
+            label="Vencimento"
+            value={cliente?.data_vencimento ? validade.dataFormatada : "Sem data"}
+            copyValue={cliente?.data_vencimento ? validade.dataFormatada : ""}
+            containerClassName="border-border/50 bg-background/85 justify-between w-full py-1.5"
+            valueClassName={cn("text-sm sm:text-base", validade.dateTextClass)}
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+            Situação de Validade
+          </span>
+          <DateHighlightButton
+            icon={<Clock className={cn("h-4 w-4 shrink-0", validade.dateTextClass)} />}
+            label="Validade"
+            value={validade.validadeLabel}
+            copyValue={validade.dias !== null ? validade.validadeLabel : ""}
+            containerClassName={cn(validade.pillClass, "justify-between w-full py-1.5")}
+            valueClassName="text-xs sm:text-sm"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+            Data de Início
+          </span>
+          <DateHighlightButton
+            icon={<Calendar className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+            label="Início"
+            value={cliente?.data_inicio ? formatDateBR(cliente.data_inicio) : "-"}
+            copyValue={cliente?.data_inicio ? formatDateBR(cliente.data_inicio) : ""}
+            containerClassName="border-border/50 bg-background/75 justify-between w-full py-1.5"
+            valueClassName="text-sm text-foreground"
+          />
+        </div>
+
+        {cliente?.deleted_at && (
+          <div className="sm:col-span-3 pt-1">
+            <DateHighlightButton
+              icon={<Clock className="h-3.5 w-3.5 shrink-0 text-orange-400" />}
+              label="Excluído em"
+              value={formatDateTimeBR(cliente.deleted_at)}
+              copyValue={formatDateTimeBR(cliente.deleted_at)}
+              containerClassName="border-orange-500/40 bg-orange-500/10 text-orange-400"
+              valueClassName="text-xs text-orange-300"
+            />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        "rounded-lg border px-2.5 py-1.5 flex items-center flex-wrap gap-2",
+        validade.boxClass,
+        className
+      )}
+    >
+      <DateHighlightButton
+        icon={<Calendar className={cn("h-3.5 w-3.5 shrink-0", validade.dateTextClass)} />}
+        label="Vencimento"
+        value={cliente?.data_vencimento ? validade.dataFormatada : "Sem data"}
+        copyValue={cliente?.data_vencimento ? validade.dataFormatada : ""}
+        containerClassName="border-border/50 bg-background/85"
+        valueClassName={cn("text-xs sm:text-sm", validade.dateTextClass)}
+      />
+
+      <DateHighlightButton
+        icon={<Clock className={cn("h-3.5 w-3.5 shrink-0", validade.dateTextClass)} />}
+        label="Validade"
+        value={validade.validadeLabel}
+        copyValue={validade.dias !== null ? validade.validadeLabel : ""}
+        containerClassName={validade.pillClass}
+        valueClassName="text-xs sm:text-sm"
+      />
+
+      {cliente?.data_inicio && (
+        <DateHighlightButton
+          icon={<Calendar className="h-3 w-3 shrink-0 text-muted-foreground" />}
+          label="Início"
+          value={formatDateBR(cliente.data_inicio)}
+          copyValue={formatDateBR(cliente.data_inicio)}
+          containerClassName="border-border/50 bg-background/75"
+          valueClassName="text-xs text-foreground"
+        />
+      )}
+
+      {cliente?.deleted_at && (
+        <DateHighlightButton
+          icon={<Clock className="h-3 w-3 shrink-0 text-orange-400" />}
+          label="Excluído em"
+          value={formatDateTimeBR(cliente.deleted_at)}
+          copyValue={formatDateTimeBR(cliente.deleted_at)}
+          containerClassName="border-orange-500/40 bg-orange-500/10 text-orange-400"
+          valueClassName="text-xs text-orange-300"
+        />
+      )}
+    </div>
   );
 }
 
@@ -232,7 +502,7 @@ export function ClienteSearchResultRow({
   onNavigate,
   onOpenDetails,
 }: ClienteSearchResultRowProps) {
-  const dias = diasParaVencer(c.data_vencimento);
+  const validade = getValidadeMeta(c.data_vencimento);
   const creds = getClientCredentials(c);
   const contasVinculadas = encontrarContasVinculadas(c, allClientes, true);
   const isMulti = contasVinculadas.length > 1;
@@ -251,7 +521,8 @@ export function ClienteSearchResultRow({
   return (
     <div
       className={cn(
-        "p-3 sm:px-4 sm:py-3 hover:bg-accent/50 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-2.5",
+        "p-3 sm:px-4 sm:py-3 border-l-4 hover:bg-accent/50 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-2.5",
+        validade.accentBorderClass,
         isHighlighted && "bg-accent/80 ring-1 ring-inset ring-primary/40"
       )}
     >
@@ -299,7 +570,10 @@ export function ClienteSearchResultRow({
           </Badge>
         </div>
 
-        {/* Linha 2: Chips copiáveis com todos os dados disponíveis do cliente */}
+        {/* Linha 2: Destaque principal de Vencimento, Validade e Início (todos copiáveis) */}
+        <ClienteValidadeBanner cliente={c} variant="compact" />
+
+        {/* Linha 3: Chips copiáveis com os demais dados disponíveis do cliente */}
         <div className="flex items-center flex-wrap gap-1.5">
           {phoneFormatted && (
             <CopyChip
@@ -323,14 +597,6 @@ export function ClienteSearchResultRow({
               value={c.aplicativo}
               icon={<Tv className="h-3 w-3 text-cyan-400 shrink-0" />}
               className="text-cyan-400"
-            />
-          )}
-          {c.data_vencimento && (
-            <CopyChip
-              label="Venc"
-              value={`${formatDateBR(c.data_vencimento)}${dias !== null ? ` (${dias >= 0 ? `+${dias}` : dias}d)` : ""}`}
-              copyValue={formatDateBR(c.data_vencimento)}
-              className={dias !== null && dias < 0 ? "text-red-400" : dias === 0 ? "text-amber-400" : ""}
             />
           )}
           {creds.mac && (
