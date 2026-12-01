@@ -1,4 +1,5 @@
-import { useState, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { supabase } from "@/integrations/supabase/client";
@@ -24,20 +25,21 @@ import {
   Copy,
   KeyRound,
   Download,
-  Eye,
-  Smartphone,
   Tv,
   X,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { currencyBRL, diasParaVencer, formatDateBR, formatDateTimeBR, getClienteDestino, maskPhoneBR, matchesClienteSearch, statusMeta, whatsappLink } from "@/lib/iptv";
 import { navigateToClienteDestino } from "@/components/universal-cliente-search-input";
+import {
+  ClienteSearchResultRow,
+  copiarCampoCliente,
+  copiarComprovanteCliente,
+  useViewportBalloonLayout,
+} from "@/components/cliente-search-result-row";
 import { toast } from "sonner";
 import {
   copyComprovanteVencimentoImageToClipboard,
   exportComprovanteVencimentoPNG,
-  comprovanteVencimentoTextoFormatado,
-  comprovanteVencimentoMultiContasTextoFormatado,
   encontrarContasVinculadas,
   getClientCredentials,
   montarTextoCredenciais,
@@ -93,7 +95,10 @@ async function searchGlobal(term: string) {
 export function GlobalClienteSearch() {
   const navigate = useNavigate();
   const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<any | null>(null);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
+  const balloonRef = useRef<HTMLDivElement>(null);
 
   // Carrega ou reutiliza dados já em cache no aplicativo
   const { data: allClientes = [] } = useQuery({ queryKey: ["clientes"], queryFn: fetchClientes });
@@ -116,7 +121,7 @@ export function GlobalClienteSearch() {
   // Busca em memória com remoção de acentos e multi-token
   const inMemoryClientes = useMemo(() => {
     if (tokens.length === 0) return [];
-    return (allClientes as any[]).filter((c) => matchesClienteSearch(c, q)).slice(0, 15);
+    return (allClientes as any[]).filter((c) => matchesClienteSearch(c, q)).slice(0, 35);
   }, [allClientes, tokens, q]);
 
   const inMemoryRevendedores = useMemo(() => {
@@ -216,42 +221,16 @@ export function GlobalClienteSearch() {
   });
 
   function copiarTexto(v: any, msg: string) {
-    const t = String(v ?? "").trim();
-    if (!t) return toast.error("Sem informação para copiar");
-    navigator.clipboard.writeText(t);
-    toast.success(msg);
+    const label = msg.replace(/ copiad[oa]!$/i, "");
+    void copiarCampoCliente(v, label);
   }
 
   async function copiarComprovante(c: any, forceSingle = false) {
-    const contas = forceSingle ? [c] : encontrarContasVinculadas(c, allClientes);
-    const ids = contas.map((item) => item.id);
-    let ultima: any = null;
-    try {
-      const { data } = await supabase
-        .from("historico_renovacoes")
-        .select("created_at, vencimento_novo, dias_adicionados")
-        .in("cliente_id", ids)
-        .order("created_at", { ascending: false })
-        .limit(1);
-      ultima = data && data.length > 0 ? data[0] : null;
-    } catch {}
-
-    const msg = contas.length > 1
-      ? comprovanteVencimentoMultiContasTextoFormatado(contas, ultima)
-      : comprovanteVencimentoTextoFormatado(c, ultima);
-
-    navigator.clipboard.writeText(msg);
-    if (contas.length > 1) {
-      toast.success(`Comprovante Coletivo copiado (${contas.length} contas)!`);
-    } else {
-      toast.success("Comprovante copiado!");
-    }
+    await copiarComprovanteCliente(c, allClientes, forceSingle);
   }
 
   function copiarCredenciais(c: any) {
-    const msg = montarTextoCredenciais(c);
-    navigator.clipboard.writeText(msg);
-    toast.success("Credenciais copiadas!");
+    void copiarCampoCliente(montarTextoCredenciais(c), "Credenciais");
   }
 
   async function handleCopiarImagemVencimento(c: any) {
@@ -300,8 +279,163 @@ export function GlobalClienteSearch() {
     const dest = getClienteDestino(c);
     navigateToClienteDestino(navigate, c, dest);
     setQ("");
+    setOpen(false);
     setSelected(null);
   }
+
+  const isDropdownOpen = open && q.trim().length > 0;
+  const layout = useViewportBalloonLayout(searchContainerRef, isDropdownOpen);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (searchContainerRef.current?.contains(target)) return;
+      if (balloonRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, []);
+
+  const hasAnyResult = results.length > 0 || revResults.length > 0 || ativResults.length > 0;
+
+  const balloon =
+    isDropdownOpen && layout && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={balloonRef}
+            role="region"
+            aria-label="Resultados da pesquisa global"
+            style={{
+              position: "fixed",
+              top: layout.top,
+              left: layout.left,
+              width: layout.width,
+              maxHeight: layout.maxHeight,
+            }}
+            className="z-50 flex flex-col rounded-2xl border border-primary/25 bg-popover/98 backdrop-blur-xl shadow-2xl overflow-hidden"
+          >
+            <div className="px-3.5 py-2.5 text-xs bg-muted/90 border-b border-border/70 flex items-center justify-between gap-2 flex-wrap shrink-0">
+              <span className="text-muted-foreground font-semibold">
+                Resultados encontrados:{" "}
+                <strong className="text-foreground">{results.length} cliente(s)</strong>
+                {revResults.length > 0 && ` · ${revResults.length} revendedor(es)`}
+                {ativResults.length > 0 && ` · ${ativResults.length} ativação(ões)`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-background/70 hover:bg-accent px-2 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                aria-label="Fechar resultados da pesquisa"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Fechar</span>
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-border/60">
+              {!hasAnyResult ? (
+                <div className="px-4 py-8 text-sm text-muted-foreground text-center">
+                  Nenhum cliente ou revendedor encontrado.
+                </div>
+              ) : (
+                <>
+                  {results.length > 0 && (
+                    <div className="px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground bg-muted/80 sticky top-0 z-10 backdrop-blur-md flex items-center justify-between">
+                      <span>Clientes ({results.length})</span>
+                      <span className="text-[10px] lowercase text-muted-foreground/80 hidden sm:inline">
+                        clique nos campos para copiar ou abra o cadastro
+                      </span>
+                    </div>
+                  )}
+                  {results.map((c) => {
+                    const dest = getClienteDestino(c);
+                    return (
+                      <ClienteSearchResultRow
+                        key={c.id}
+                        cliente={c}
+                        destino={dest}
+                        allClientes={allClientes}
+                        navigateLabel="Ir para aba"
+                        onOpenDetails={() => {
+                          setSelected(c);
+                          setOpen(false);
+                          setQ("");
+                        }}
+                        onNavigate={() => irParaCliente(c)}
+                      />
+                    );
+                  })}
+
+                  {revResults.length > 0 && (
+                    <div className="px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground bg-muted/80 sticky top-0 z-10 backdrop-blur-md">
+                      Revendedores ({revResults.length})
+                    </div>
+                  )}
+                  {revResults.map((r) => (
+                    <Link
+                      key={r.id}
+                      to="/revendedores"
+                      search={{ q: r.nome } as any}
+                      onClick={() => {
+                        setOpen(false);
+                        setQ("");
+                      }}
+                      className="w-full text-left p-3 sm:px-4 sm:py-2.5 hover:bg-accent/80 transition-colors flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-sm truncate">{r.nome}</span>
+                          <Badge variant="secondary" className="text-[10px] px-1.5 py-0">Revendedor</Badge>
+                          {r.status && <Badge variant="outline" className="text-[10px] px-1.5 py-0">{String(r.status).toUpperCase()}</Badge>}
+                        </div>
+                        <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
+                          {r.telefone ? <span>📞 {maskPhoneBR(r.telefone)}</span> : null}
+                          {r.servidor?.nome ? <span>🖥️ {r.servidor.nome}</span> : null}
+                          {r.login ? <span>👤 {r.login}</span> : null}
+                        </div>
+                      </div>
+                      <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0" />
+                    </Link>
+                  ))}
+
+                  {ativResults.length > 0 && (
+                    <div className="px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground bg-muted/80 sticky top-0 z-10 backdrop-blur-md">
+                      Ativações ({ativResults.length})
+                    </div>
+                  )}
+                  {ativResults.map((a) => (
+                    <Link
+                      key={a.id}
+                      to="/ativacoes"
+                      search={{ q: a.cliente_nome || a.mac || a.device } as any}
+                      onClick={() => {
+                        setOpen(false);
+                        setQ("");
+                      }}
+                      className="w-full text-left p-3 sm:px-4 sm:py-2.5 hover:bg-accent/80 transition-colors flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-sm truncate">{a.cliente_nome || a.device || a.mac}</span>
+                          <Badge variant="secondary" className="text-[10px] px-1.5 py-0">Ativação</Badge>
+                        </div>
+                        <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
+                          {a.aplicativo ? <span>📱 {a.aplicativo}</span> : null}
+                          {a.servidor?.nome ? <span>🖥️ {a.servidor.nome}</span> : null}
+                          <span>Validade {a.dias_validade}d</span>
+                        </div>
+                      </div>
+                      <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0" />
+                    </Link>
+                  ))}
+                </>
+              )}
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
 
   return (
     <Card className="p-3 sm:p-4 shadow-sm border-border/80">
@@ -309,261 +443,67 @@ export function GlobalClienteSearch() {
         <Search className="h-4 w-4 text-primary shrink-0" />
         <h3 className="font-semibold text-sm sm:text-base">Pesquisar cliente em todas as abas</h3>
       </div>
-      <div className="relative">
+      <div ref={searchContainerRef} className="relative">
         <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
         <Input
+          type="search"
           placeholder="Buscar por nome, telefone, MAC, aparelho..."
           value={q}
-          onChange={(e) => setQ(e.target.value)}
-          className="pl-9 pr-9 text-sm h-10 rounded-lg"
+          onFocus={() => {
+            if (q.trim().length > 0) setOpen(true);
+          }}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setOpen(e.target.value.trim().length > 0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setOpen(false);
+          }}
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          className="pl-9 pr-9 text-sm h-10 rounded-lg [&::-webkit-search-cancel-button]:hidden"
         />
         {q && (
           <button
             type="button"
-            onClick={() => setQ("")}
+            onClick={() => {
+              setQ("");
+              setOpen(false);
+            }}
             className="absolute right-2.5 top-1/2 -translate-y-1/2 h-6 w-6 rounded-full hover:bg-muted text-muted-foreground flex items-center justify-center transition-colors"
             title="Limpar pesquisa"
           >
             <X className="h-4 w-4" />
           </button>
         )}
-        {q && (results.length > 0 || revResults.length > 0 || ativResults.length > 0) && (
-          <div className="absolute z-50 left-0 right-0 mt-2 rounded-xl border bg-popover/95 backdrop-blur-md shadow-2xl max-h-[75vh] sm:max-h-[28rem] overflow-y-auto divide-y divide-border/60">
-            {results.length > 0 && (
-              <div className="px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground bg-muted/80 sticky top-0 z-10 backdrop-blur-md flex items-center justify-between">
-                <span>Clientes ({results.length})</span>
-                <span className="text-[10px] lowercase text-muted-foreground/80 hidden sm:inline">toque para abrir</span>
-              </div>
-            )}
-            {results.map((c) => {
-              const st = statusMeta(statusEfetivo(c));
-              const loc = localizacao(c);
-              const dias = diasParaVencer(c.data_vencimento);
-              const creds = getClientCredentials(c);
-              const contasVinculadas = encontrarContasVinculadas(c, allClientes, true);
-              const isMulti = contasVinculadas.length > 1;
-
-              return (
-                <div
-                  key={c.id}
-                  onClick={() => irParaCliente(c)}
-                  className="w-full text-left p-3 sm:px-4 sm:py-3 hover:bg-accent/80 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 cursor-pointer group"
-                >
-                  <div className="min-w-0 flex-1 space-y-1 sm:space-y-0.5">
-                    {/* Linha 1: Nome Principal + Badges de Status e Local */}
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-bold text-sm sm:text-base text-foreground group-hover:text-primary transition-colors">
-                        {c.nome}
-                      </span>
-                      <Badge variant="outline" className={`text-[10px] px-1.5 py-0 font-medium ${st.color}`}>
-                        {st.label}
-                      </Badge>
-                      {isMulti && (
-                        <Badge className="text-[10px] px-1.5 py-0 bg-purple-500/15 border border-purple-500/30 text-purple-400 font-semibold">
-                          {contasVinculadas.length} Contas
-                        </Badge>
-                      )}
-                      <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
-                        {loc.label}
-                      </Badge>
-                    </div>
-
-                    {/* Linha 2: Detalhes do Cliente (Telefone, App, Servidor, Vencimento, MAC) */}
-                    <div className="text-xs text-muted-foreground flex items-center flex-wrap gap-x-2.5 gap-y-0.5 leading-relaxed">
-                      {c.telefone && (
-                        <span className="text-emerald-400 font-medium inline-flex items-center gap-0.5">
-                          📞 {maskPhoneBR(c.telefone)}
-                        </span>
-                      )}
-                      {c.aplicativo && (
-                        <span className="text-cyan-400 font-medium inline-flex items-center gap-0.5">
-                          📺 {c.aplicativo}
-                        </span>
-                      )}
-                      {c.servidor?.nome && (
-                        <span className="text-slate-300 inline-flex items-center gap-0.5">
-                          🖥️ {c.servidor.nome}
-                        </span>
-                      )}
-                      {c.data_vencimento && (
-                        <span className={cn(
-                          "font-medium inline-flex items-center gap-0.5",
-                          dias !== null && dias < 0 ? "text-red-400 font-semibold" : dias === 0 ? "text-amber-400 font-semibold" : "text-foreground"
-                        )}>
-                          📅 Vence {formatDateBR(c.data_vencimento)}
-                          {dias !== null && ` (${dias >= 0 ? `+${dias}` : dias}d)`}
-                        </span>
-                      )}
-                      {creds.mac && (
-                        <span className="text-muted-foreground font-mono text-[11px] inline-flex items-center gap-0.5">
-                          🌐 {creds.mac}
-                        </span>
-                      )}
-                      {creds.device && (
-                        <span className="text-muted-foreground font-mono text-[11px] inline-flex items-center gap-0.5">
-                          📱 {creds.device}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Botões de Ações Rápidas: no mobile organiza em barra touch amigável, no desktop alinha à direita */}
-                  <div
-                    className="flex items-center justify-end gap-1.5 shrink-0 pt-2 sm:pt-0 border-t border-border/40 sm:border-t-0"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      title="Copiar comprovante individual"
-                      onClick={() => copiarComprovante(c, true)}
-                      className="h-7 sm:h-8 px-2 sm:px-0 sm:w-8 text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/15 rounded-md text-xs flex items-center gap-1 shrink-0"
-                    >
-                      <ClipboardCopy className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                      <span className="inline sm:hidden">Comprovante</span>
-                    </Button>
-                    {c.telefone && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        title="Abrir WhatsApp"
-                        onClick={() => window.open(whatsappLink(c.telefone), "_blank")}
-                        className="h-7 sm:h-8 px-2 sm:px-0 sm:w-8 text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/15 rounded-md text-xs flex items-center gap-1 shrink-0"
-                      >
-                        <MessageCircle className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                        <span className="inline sm:hidden">WhatsApp</span>
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      title="Copiar nome do cliente"
-                      onClick={() => copiarTexto(c.nome, "Nome copiado!")}
-                      className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground hover:bg-accent rounded-md hidden sm:inline-flex"
-                    >
-                      <User className="h-4 w-4" />
-                    </Button>
-                    {c.telefone && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        title="Copiar telefone"
-                        onClick={() => copiarTexto(String(c.telefone).replace(/\D/g, ""), "Telefone copiado!")}
-                        className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground hover:bg-accent rounded-md hidden sm:inline-flex"
-                      >
-                        <Phone className="h-4 w-4" />
-                      </Button>
-                    )}
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      title="Ver detalhes completos"
-                      onClick={() => { setSelected(c); setQ(""); }}
-                      className="h-7 sm:h-8 px-2 sm:px-0 sm:w-8 text-blue-400 hover:text-blue-300 hover:bg-blue-500/15 rounded-md text-xs flex items-center gap-1 shrink-0"
-                    >
-                      <Eye className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                      <span className="inline sm:hidden">Ficha</span>
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      title="Ir para o cadastro do cliente"
-                      onClick={() => irParaCliente(c)}
-                      className="h-7 sm:h-8 px-2 sm:px-0 sm:w-8 text-primary hover:text-primary hover:bg-primary/15 rounded-md text-xs flex items-center gap-1 shrink-0"
-                    >
-                      <ArrowRight className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                      <span className="inline sm:hidden">Abrir</span>
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-
-            {revResults.length > 0 && (
-              <div className="px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground bg-muted/80 sticky top-0 z-10 backdrop-blur-md">
-                Revendedores ({revResults.length})
-              </div>
-            )}
-            {revResults.map((r) => (
-              <Link
-                key={r.id}
-                to="/revendedores"
-                search={{ q: r.nome } as any}
-                onClick={() => setQ("")}
-                className="w-full text-left p-3 sm:px-3.5 sm:py-2.5 hover:bg-accent/80 transition-colors flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-bold text-sm truncate">{r.nome}</span>
-                    <Badge variant="secondary" className="text-[10px] px-1.5 py-0">Revendedor</Badge>
-                    {r.status && <Badge variant="outline" className="text-[10px] px-1.5 py-0">{String(r.status).toUpperCase()}</Badge>}
-                  </div>
-                  <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
-                    {r.telefone ? <span>📞 {maskPhoneBR(r.telefone)}</span> : null}
-                    {r.servidor?.nome ? <span>🖥️ {r.servidor.nome}</span> : null}
-                    {r.login ? <span>👤 {r.login}</span> : null}
-                  </div>
-                </div>
-                <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0" />
-              </Link>
-            ))}
-
-            {ativResults.length > 0 && (
-              <div className="px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground bg-muted/80 sticky top-0 z-10 backdrop-blur-md">
-                Ativações ({ativResults.length})
-              </div>
-            )}
-            {ativResults.map((a) => (
-              <Link
-                key={a.id}
-                to="/ativacoes"
-                search={{ q: a.cliente_nome || a.mac || a.device } as any}
-                onClick={() => setQ("")}
-                className="w-full text-left p-3 sm:px-3.5 sm:py-2.5 hover:bg-accent/80 transition-colors flex items-center justify-between gap-3"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-bold text-sm truncate">{a.cliente_nome || a.device || a.mac}</span>
-                    <Badge variant="secondary" className="text-[10px] px-1.5 py-0">Ativação</Badge>
-                  </div>
-                  <div className="text-xs text-muted-foreground mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
-                    {a.aplicativo ? <span>📱 {a.aplicativo}</span> : null}
-                    {a.servidor?.nome ? <span>🖥️ {a.servidor.nome}</span> : null}
-                    <span>Validade {a.dias_validade}d</span>
-                  </div>
-                </div>
-                <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0" />
-              </Link>
-            ))}
-          </div>
-        )}
-        {q && results.length === 0 && revResults.length === 0 && ativResults.length === 0 && (
-          <div className="absolute z-50 left-0 right-0 mt-2 rounded-lg border bg-popover shadow-lg px-4 py-3 text-sm text-muted-foreground">
-            Nenhum cliente ou revendedor encontrado.
-          </div>
-        )}
+        {balloon}
       </div>
 
       <Dialog open={!!selected} onOpenChange={(o) => !o && setSelected(null)}>
-        <DialogContent className="max-w-xl max-h-[90vh] p-4 sm:p-6 overflow-y-auto w-[95vw] sm:w-full rounded-xl">
+        <DialogContent className="max-w-4xl max-h-[92vh] p-4 sm:p-6 overflow-y-auto w-[96vw] rounded-2xl">
           {selected && (() => {
             const st = statusMeta(statusEfetivo(selected));
             const loc = localizacao(selected);
             const dias = diasParaVencer(selected.data_vencimento);
+            const creds = getClientCredentials(selected);
             const contasVinculadas = encontrarContasVinculadas(selected, allClientes, true);
             const isMulti = contasVinculadas.length > 1;
 
             return (
               <>
                 <DialogHeader>
-                  <DialogTitle className="flex items-center gap-2 text-base sm:text-lg">
-                    <User className="h-5 w-5 text-primary shrink-0" /> {selected.nome}
+                  <DialogTitle className="flex items-center gap-2 text-base sm:text-lg flex-wrap">
+                    <User className="h-5 w-5 text-primary shrink-0" />
+                    <span>{selected.nome}</span>
+                    <button
+                      type="button"
+                      onClick={() => copiarTexto(selected.nome, "Nome copiado!")}
+                      title="Copiar nome do cliente"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border/60 hover:bg-accent text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                    </button>
                   </DialogTitle>
                   <DialogDescription className="flex items-center gap-2 flex-wrap">
                     <Badge variant="outline" className={st.color}>{st.label}</Badge>
@@ -576,22 +516,33 @@ export function GlobalClienteSearch() {
                   </DialogDescription>
                 </DialogHeader>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm">
-                  <Info icon={Phone} label="Telefone" value={selected.telefone ? maskPhoneBR(selected.telefone) : "-"} />
-                  <Info icon={Server} label="Servidor" value={selected.servidor?.nome || "-"} />
-                  <Info icon={Tv} label="Aplicativo" value={selected.aplicativo || "-"} />
-                  <Info icon={Calendar} label="Data de início" value={formatDateBR(selected.data_inicio)} />
-                  <Info icon={Calendar} label="Vencimento" value={`${formatDateBR(selected.data_vencimento)}${dias !== null ? ` (${dias >= 0 ? `+${dias}` : dias}d)` : ""}`} />
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-sm">
+                  <Info icon={Phone} label="Telefone" value={selected.telefone ? maskPhoneBR(selected.telefone) : "-"} copyValue={selected.telefone} />
+                  <Info icon={Server} label="Servidor" value={selected.servidor?.nome || "-"} copyValue={selected.servidor?.nome} />
+                  <Info icon={Tv} label="Aplicativo" value={selected.aplicativo || "-"} copyValue={selected.aplicativo} />
+                  <Info icon={Calendar} label="Data de início" value={formatDateBR(selected.data_inicio)} copyValue={selected.data_inicio ? formatDateBR(selected.data_inicio) : ""} />
+                  <Info icon={Calendar} label="Vencimento" value={`${formatDateBR(selected.data_vencimento)}${dias !== null ? ` (${dias >= 0 ? `+${dias}` : dias}d)` : ""}`} copyValue={selected.data_vencimento ? formatDateBR(selected.data_vencimento) : ""} />
                   <Info icon={DollarSign} label="Valor pago" value={currencyBRL(selected.valor_pago)} />
                   <Info icon={DollarSign} label="Custo" value={currencyBRL(selected.servidor?.custo_mensal ?? selected.custo_snapshot ?? 0)} />
                   <Info label="Pagamento" value={selected.status_pagamento === "pago" ? "Pago" : "Devendo"} />
-                  <Info label="MAC" value={selected.mac || "-"} />
-                  <Info label="Device" value={selected.device || "-"} />
+                  <Info label="MAC" value={creds.mac || selected.mac || "-"} copyValue={creds.mac || selected.mac} />
+                  <Info label="Device" value={creds.device || selected.device || "-"} copyValue={creds.device || selected.device} />
+                  {creds.usuario && <Info label="Usuário" value={creds.usuario} copyValue={creds.usuario} />}
+                  {creds.senha && <Info label="Senha" value={creds.senha} copyValue={creds.senha} />}
                 </div>
 
                 {selected.observacao && (
                   <div className="text-sm">
-                    <div className="text-xs text-muted-foreground mb-1">Observação</div>
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs text-muted-foreground">Observação</span>
+                      <button
+                        type="button"
+                        onClick={() => copiarTexto(selected.observacao, "Observação copiada!")}
+                        className="inline-flex items-center gap-1 text-xs text-primary hover:underline cursor-pointer"
+                      >
+                        <Copy className="h-3 w-3" /> Copiar
+                      </button>
+                    </div>
                     <div className="rounded-md border p-2 whitespace-pre-wrap">{selected.observacao}</div>
                   </div>
                 )}
@@ -721,13 +672,26 @@ export function GlobalClienteSearch() {
   );
 }
 
-function Info({ icon: Icon, label, value }: { icon?: any; label: string; value: string }) {
+function Info({ icon: Icon, label, value, copyValue }: { icon?: any; label: string; value: string; copyValue?: string | null }) {
+  const canCopy = Boolean((copyValue ?? (value !== "-" ? value : ""))?.trim());
   return (
-    <div className="rounded-md border p-2">
-      <div className="text-xs text-muted-foreground flex items-center gap-1">
-        {Icon && <Icon className="h-3 w-3" />} {label}
+    <div className="rounded-md border p-2 flex items-start justify-between gap-2">
+      <div className="min-w-0">
+        <div className="text-xs text-muted-foreground flex items-center gap-1">
+          {Icon && <Icon className="h-3 w-3" />} {label}
+        </div>
+        <div className="text-sm font-medium mt-0.5 break-words">{value}</div>
       </div>
-      <div className="text-sm font-medium mt-0.5 break-words">{value}</div>
+      {canCopy && (
+        <button
+          type="button"
+          onClick={() => void copiarCampoCliente(copyValue ?? value, label)}
+          title={`Copiar ${label}`}
+          className="inline-flex h-6 w-6 items-center justify-center rounded hover:bg-accent text-muted-foreground hover:text-foreground transition-colors cursor-pointer shrink-0"
+        >
+          <Copy className="h-3 w-3" />
+        </button>
+      )}
     </div>
   );
 }

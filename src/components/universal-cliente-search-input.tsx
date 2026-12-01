@@ -1,25 +1,25 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { ArrowRight, Search, X } from "lucide-react";
+import { Search, X } from "lucide-react";
 import { fetchClientes } from "@/lib/queries";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import {
-  diasParaVencer,
-  formatDateBR,
   getClienteDestino,
-  isClienteAtivo,
   isClienteVencido,
-  maskPhoneBR,
   matchesClienteSearch,
-  statusMeta,
   type ClienteDestino,
 } from "@/lib/iptv";
-import { getClientCredentials } from "@/lib/comprovante-vencimento-generator";
+import {
+  ClienteSearchResultRow,
+  useViewportBalloonLayout,
+} from "@/components/cliente-search-result-row";
 import { cn } from "@/lib/utils";
 
-const MAX_DROPDOWN_RESULTS = 25;
+const MAX_DROPDOWN_RESULTS = 50;
+
+type ScopeFilter = "todos" | "ativos" | "vencidos" | "excluidos";
 
 export function useUniversalClienteSearch(query: string, excluidosProp?: any[]) {
   const qc = useQueryClient();
@@ -34,6 +34,7 @@ export function useUniversalClienteSearch(query: string, excluidosProp?: any[]) 
     const trimmed = query.trim();
     if (!trimmed) {
       return {
+        allClientes: clientes as any[],
         allMatches: [] as Array<{ cliente: any; destino: ClienteDestino }>,
         ativosCount: 0,
         vencidosCount: 0,
@@ -74,7 +75,6 @@ export function useUniversalClienteSearch(query: string, excluidosProp?: any[]) 
     }
 
     matched.sort((a, b) => {
-      // Não excluídos primeiro; dentro disso, ordena alfabeticamente
       const aDel = a.cliente.deleted_at ? 1 : 0;
       const bDel = b.cliente.deleted_at ? 1 : 0;
       if (aDel !== bDel) return aDel - bDel;
@@ -83,7 +83,13 @@ export function useUniversalClienteSearch(query: string, excluidosProp?: any[]) 
       });
     });
 
-    return { allMatches: matched, ativosCount, vencidosCount, excluidosCount };
+    return {
+      allClientes: clientes as any[],
+      allMatches: matched,
+      ativosCount,
+      vencidosCount,
+      excluidosCount,
+    };
   }, [clientes, excluidosCached, query]);
 }
 
@@ -141,30 +147,42 @@ export function UniversalClienteSearchInput({
   const inputId = useId();
   const listboxId = useId();
   const containerRef = useRef<HTMLElement>(null);
+  const balloonRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [scope, setScope] = useState<ScopeFilter>("todos");
 
-  const { allMatches, ativosCount, vencidosCount, excluidosCount } = useUniversalClienteSearch(
-    value,
-    excluidos
-  );
+  const { allClientes, allMatches, ativosCount, vencidosCount, excluidosCount } =
+    useUniversalClienteSearch(value, excluidos);
+
+  const filteredByScope = useMemo(() => {
+    if (scope === "todos") return allMatches;
+    if (scope === "excluidos") return allMatches.filter((m) => !!m.cliente.deleted_at);
+    if (scope === "vencidos") {
+      return allMatches.filter((m) => !m.cliente.deleted_at && isClienteVencido(m.cliente));
+    }
+    return allMatches.filter((m) => !m.cliente.deleted_at && !isClienteVencido(m.cliente));
+  }, [allMatches, scope]);
 
   const visibleMatches = useMemo(
-    () => allMatches.slice(0, MAX_DROPDOWN_RESULTS),
-    [allMatches]
+    () => filteredByScope.slice(0, MAX_DROPDOWN_RESULTS),
+    [filteredByScope]
   );
 
   const isDropdownOpen = open && value.trim().length > 0;
+  const layout = useViewportBalloonLayout(containerRef, isDropdownOpen);
 
   useEffect(() => {
     setActiveIndex(-1);
+    setScope("todos");
   }, [value]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      const target = e.target as Node;
+      if (containerRef.current?.contains(target)) return;
+      if (balloonRef.current?.contains(target)) return;
+      setOpen(false);
     };
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
@@ -221,6 +239,126 @@ export function UniversalClienteSearchInput({
     return true;
   }
 
+  const balloon =
+    isDropdownOpen && layout && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            ref={balloonRef}
+            id={listboxId}
+            role="region"
+            aria-label="Resultados da pesquisa universal"
+            style={{
+              position: "fixed",
+              top: layout.top,
+              left: layout.left,
+              width: layout.width,
+              maxHeight: layout.maxHeight,
+            }}
+            className="z-50 flex flex-col rounded-2xl border border-primary/25 bg-popover/98 backdrop-blur-xl shadow-2xl overflow-hidden"
+          >
+            {/* Cabeçalho fixo do balão com filtros rápidos e botão fechar */}
+            <div className="px-3.5 py-2.5 text-xs bg-muted/90 border-b border-border/70 flex items-center justify-between gap-2 flex-wrap shrink-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="font-bold uppercase tracking-wider text-[11px] text-muted-foreground mr-1">
+                  Pesquisa Universal:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setScope("todos")}
+                  className={cn(
+                    "px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer border",
+                    scope === "todos"
+                      ? "bg-primary text-primary-foreground border-primary"
+                      : "bg-background/70 text-foreground border-border/70 hover:bg-accent"
+                  )}
+                >
+                  Todos ({allMatches.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScope("ativos")}
+                  className={cn(
+                    "px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer border",
+                    scope === "ativos"
+                      ? "bg-emerald-600 text-white border-emerald-500"
+                      : "bg-background/70 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/10"
+                  )}
+                >
+                  Ativos ({ativosCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScope("vencidos")}
+                  className={cn(
+                    "px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer border",
+                    scope === "vencidos"
+                      ? "bg-red-600 text-white border-red-500"
+                      : "bg-background/70 text-red-400 border-red-500/30 hover:bg-red-500/10"
+                  )}
+                >
+                  Vencidos ({vencidosCount})
+                </button>
+                {excluidosCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setScope("excluidos")}
+                    className={cn(
+                      "px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer border",
+                      scope === "excluidos"
+                        ? "bg-orange-600 text-white border-orange-500"
+                        : "bg-background/70 text-orange-400 border-orange-500/30 hover:bg-orange-500/10"
+                    )}
+                  >
+                    Excluídos ({excluidosCount})
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 ml-auto">
+                {filteredByScope.length > MAX_DROPDOWN_RESULTS && (
+                  <span className="text-[11px] text-muted-foreground">
+                    Mostrando {MAX_DROPDOWN_RESULTS} de {filteredByScope.length}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="inline-flex items-center gap-1 rounded-md border border-border/60 bg-background/70 hover:bg-accent px-2 py-1 text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                  aria-label="Fechar resultados da pesquisa"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Fechar</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-border/50">
+              {visibleMatches.length === 0 ? (
+                <div className="px-4 py-8 text-sm text-muted-foreground text-center">
+                  Nenhum cliente encontrado nesta categoria.
+                </div>
+              ) : (
+                <ul className="divide-y divide-border/50">
+                  {visibleMatches.map(({ cliente: c, destino }, idx) => (
+                    <li key={c.id}>
+                      <ClienteSearchResultRow
+                        cliente={c}
+                        destino={destino}
+                        allClientes={allClientes}
+                        isCurrentTab={isCurrentTabItem(destino)}
+                        isHighlighted={activeIndex === idx}
+                        onNavigate={() => handleSelect(c, destino)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
+
   return (
     <search ref={containerRef} className={cn("relative", className)}>
       <label htmlFor={inputId} className="sr-only">
@@ -266,108 +404,7 @@ export function UniversalClienteSearchInput({
           <X className="h-3.5 w-3.5" />
         </button>
       )}
-
-      {isDropdownOpen && (
-        <div
-          id={listboxId}
-          role="region"
-          aria-label="Resultados da pesquisa universal"
-          className="absolute z-50 left-0 right-0 mt-1.5 rounded-xl border bg-popover/95 backdrop-blur-md shadow-2xl max-h-[65vh] sm:max-h-[26rem] overflow-y-auto divide-y divide-border/60"
-        >
-          <div className="px-3 py-1.5 text-[11px] font-semibold text-muted-foreground bg-muted/90 sticky top-0 z-10 backdrop-blur-md flex items-center justify-between gap-2 flex-wrap">
-            <span>
-              Pesquisa universal:{" "}
-              <strong className="text-emerald-400">{ativosCount} ativo(s)</strong> ·{" "}
-              <strong className="text-red-400">{vencidosCount} vencido(s)</strong>
-              {excluidosCount > 0 && (
-                <>
-                  {" "}
-                  · <strong className="text-orange-400">{excluidosCount} excluído(s)</strong>
-                </>
-              )}
-            </span>
-            {allMatches.length > MAX_DROPDOWN_RESULTS && (
-              <span className="text-[10px] text-muted-foreground">
-                Mostrando {MAX_DROPDOWN_RESULTS} de {allMatches.length}
-              </span>
-            )}
-          </div>
-
-          {visibleMatches.length === 0 ? (
-            <div className="px-4 py-4 text-sm text-muted-foreground text-center">
-              Nenhum cliente encontrado em Ativos ou Vencidos.
-            </div>
-          ) : (
-            <ul className="divide-y divide-border/50">
-              {visibleMatches.map(({ cliente: c, destino }, idx) => {
-                const dias = diasParaVencer(c.data_vencimento);
-                const creds = getClientCredentials(c);
-                const naAbaAtual = isCurrentTabItem(destino);
-                const stBadge = c.deleted_at
-                  ? { label: "EXCLUÍDO", color: "bg-orange-500/20 text-orange-400 border-orange-500/40" }
-                  : isClienteVencido(c)
-                  ? { label: "VENCIDO", color: "bg-red-500/20 text-red-400 border-red-500/40" }
-                  : isClienteAtivo(c)
-                  ? { label: "ATIVO", color: "bg-emerald-500/20 text-emerald-400 border-emerald-500/40" }
-                  : statusMeta(c.status);
-
-                return (
-                  <li key={c.id}>
-                    <button
-                      type="button"
-                      onClick={() => handleSelect(c, destino)}
-                      className={cn(
-                        "w-full text-left px-3.5 py-2.5 hover:bg-accent/80 transition-colors flex items-center justify-between gap-3 cursor-pointer",
-                        activeIndex === idx && "bg-accent"
-                      )}
-                    >
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-semibold text-sm text-foreground truncate">
-                            {c.nome}
-                          </span>
-                          <Badge variant="outline" className={cn("text-[10px] px-1.5 py-0", stBadge.color)}>
-                            {stBadge.label}
-                          </Badge>
-                          <Badge variant="outline" className={cn("text-[10px] px-1.5 py-0", destino.badgeClass)}>
-                            {naAbaAtual ? `${destino.label} (aba atual)` : destino.label}
-                          </Badge>
-                        </div>
-                        <div className="text-xs text-muted-foreground flex items-center flex-wrap gap-x-2.5 gap-y-0.5">
-                          {c.telefone && (
-                            <span className="text-emerald-400 font-medium">
-                              📞 {maskPhoneBR(c.telefone)}
-                            </span>
-                          )}
-                          {c.servidor?.nome && <span>🖥️ {c.servidor.nome}</span>}
-                          {c.aplicativo && <span className="text-cyan-400">📺 {c.aplicativo}</span>}
-                          {c.data_vencimento && (
-                            <span
-                              className={cn(
-                                "font-medium",
-                                dias !== null && dias < 0 ? "text-red-400" : "text-foreground/90"
-                              )}
-                            >
-                              📅 {formatDateBR(c.data_vencimento)}
-                              {dias !== null && ` (${dias >= 0 ? `+${dias}` : dias}d)`}
-                            </span>
-                          )}
-                          {creds.mac && <span className="font-mono text-[11px]">🔗 {creds.mac}</span>}
-                          {creds.usuario && <span className="font-mono text-[11px]">👤 {creds.usuario}</span>}
-                        </div>
-                      </div>
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-primary shrink-0">
-                        <span className="hidden sm:inline">{naAbaAtual ? "Localizar" : "Ir para aba"}</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-      )}
+      {balloon}
     </search>
   );
 }
@@ -386,7 +423,7 @@ export function UniversalCrossTabEmptyHint({
   onSelectLocal?: (cliente: any, destino: ClienteDestino) => void;
 }) {
   const navigate = useNavigate();
-  const { allMatches } = useUniversalClienteSearch(query, excluidos);
+  const { allClientes, allMatches } = useUniversalClienteSearch(query, excluidos);
 
   const otherTabMatches = useMemo(
     () =>
@@ -403,41 +440,25 @@ export function UniversalCrossTabEmptyHint({
   if (!query.trim() || otherTabMatches.length === 0) return null;
 
   return (
-    <div className="mt-3 max-w-xl mx-auto text-left rounded-lg border border-primary/30 bg-primary/5 p-3 space-y-2">
-      <div className="text-xs font-semibold text-foreground">
+    <div className="mt-4 w-full text-left rounded-xl border border-primary/30 bg-primary/5 overflow-hidden">
+      <div className="px-4 py-2.5 text-xs font-semibold text-foreground border-b border-primary/20 bg-primary/10">
         Encontrado(s) {otherTabMatches.length} cliente(s) correspondente(s) em outra aba:
       </div>
-      <div className="space-y-1.5">
-        {otherTabMatches.slice(0, 6).map(({ cliente: c, destino }) => (
-          <button
+      <div className="divide-y divide-border/50 max-h-[60vh] overflow-y-auto">
+        {otherTabMatches.slice(0, 15).map(({ cliente: c, destino }) => (
+          <ClienteSearchResultRow
             key={c.id}
-            type="button"
-            onClick={() => {
+            cliente={c}
+            destino={destino}
+            allClientes={allClientes}
+            onNavigate={() => {
               if (destino.area === currentArea && onSelectLocal) {
                 onSelectLocal(c, destino);
               } else {
                 navigateToClienteDestino(navigate, c, destino);
               }
             }}
-            className="w-full text-left px-3 py-2 rounded-md border border-border/60 bg-background/80 hover:bg-accent transition-colors flex items-center justify-between gap-2 cursor-pointer"
-          >
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="font-semibold text-xs text-foreground truncate">{c.nome}</span>
-                <Badge variant="outline" className={cn("text-[10px] px-1.5 py-0", destino.badgeClass)}>
-                  {destino.label}
-                </Badge>
-              </div>
-              <div className="text-[11px] text-muted-foreground flex items-center flex-wrap gap-2 mt-0.5">
-                {c.telefone && <span>📞 {maskPhoneBR(c.telefone)}</span>}
-                {c.data_vencimento && <span>📅 {formatDateBR(c.data_vencimento)}</span>}
-                {c.servidor?.nome && <span>🖥️ {c.servidor.nome}</span>}
-              </div>
-            </div>
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary shrink-0">
-              Abrir <ArrowRight className="h-3.5 w-3.5" />
-            </span>
-          </button>
+          />
         ))}
       </div>
     </div>
