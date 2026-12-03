@@ -1,8 +1,20 @@
 import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
-import { reportHeaderLines, APP_BRAND, APP_NAME, APP_TAGLINE } from "@/lib/app-version";
+import { APP_BRAND, APP_NAME, APP_SYSTEM, APP_TAGLINE, reportHeaderLines } from "@/lib/app-version";
 import { currencyBRL, formatDateBR } from "@/lib/iptv";
-import { FRASE_RODOLFO_TV, formatDateTimeBR } from "@/lib/comprovante-ativacao-generator";
+
+const FRASE_RODOLFO_TV =
+  "Rodolfo TV • Conectando você ao melhor do entretenimento com máxima estabilidade!";
+
+function formatEmissaoBR(date: Date): string {
+  return date.toLocaleString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 export type PagamentoRow = {
   dia: number;
@@ -81,19 +93,95 @@ function resumoLines(res: PagamentoResumo) {
   ];
 }
 
+/**
+ * Dispara o download de um Blob no navegador mantendo o elemento <a> e a ObjectURL
+ * ativos tempo suficiente para o navegador iniciar a leitura do arquivo.
+ */
 function download(blob: Blob, filename: string) {
+  if (!blob || blob.size === 0) {
+    throw new Error("O arquivo gerado está vazio.");
+  }
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
+  a.style.display = "none";
   a.href = url;
   a.download = filename;
+  a.rel = "noopener";
   document.body.appendChild(a);
   a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  setTimeout(() => {
+    if (a.parentNode) a.parentNode.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, 4000);
+}
+
+function sanitizeSlug(value: string, fallback: string): string {
+  const cleaned = value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9._-]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return cleaned || fallback;
 }
 
 export function baseName(res: PagamentoResumo) {
-  return `contracheque-${res.funcionario.replace(/\s+/g, "_")}-${res.periodo.replace(/[^\w]+/g, "_")}`;
+  const func = sanitizeSlug(res.funcionario, "funcionario");
+  const per = sanitizeSlug(res.periodo, "periodo");
+  return `contracheque-${func}-${per}`;
+}
+
+function setLetterSpacing(ctx: CanvasRenderingContext2D, value: string) {
+  try {
+    if ("letterSpacing" in ctx) {
+      (ctx as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = value;
+    }
+  } catch {
+    // Ignora caso o navegador não suporte letterSpacing no contexto 2D.
+  }
+}
+
+function roundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  tl: number,
+  tr = tl,
+  br = tl,
+  bl = tl,
+) {
+  const maxR = Math.max(0, Math.min(w / 2, h / 2));
+  const rtl = Math.min(tl, maxR);
+  const rtr = Math.min(tr, maxR);
+  const rbr = Math.min(br, maxR);
+  const rbl = Math.min(bl, maxR);
+  ctx.beginPath();
+  ctx.moveTo(x + rtl, y);
+  ctx.lineTo(x + w - rtr, y);
+  if (rtr > 0) ctx.quadraticCurveTo(x + w, y, x + w, y + rtr);
+  ctx.lineTo(x + w, y + h - rbr);
+  if (rbr > 0) ctx.quadraticCurveTo(x + w, y + h, x + w - rbr, y + h);
+  ctx.lineTo(x + rbl, y + h);
+  if (rbl > 0) ctx.quadraticCurveTo(x, y + h, x, y + h - rbl);
+  ctx.lineTo(x, y + rtl);
+  if (rtl > 0) ctx.quadraticCurveTo(x, y, x + rtl, y);
+  ctx.closePath();
+}
+
+function dataURLToBlob(dataUrl: string): Blob {
+  const [header, base64] = dataUrl.split(",");
+  if (!header || !base64) {
+    throw new Error("Não foi possível converter a imagem gerada para download.");
+  }
+  const mimeMatch = header.match(/data:([^;]+);base64/);
+  const mime = mimeMatch ? mimeMatch[1] : "image/png";
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
 }
 
 function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
@@ -153,7 +241,10 @@ export function renderContrachequeCanvas(
   const canvas = document.createElement("canvas");
   canvas.width = width * scale;
   canvas.height = totalHeight * scale;
-  const ctx = canvas.getContext("2d")!;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    throw new Error("Contexto gráfico 2D indisponível neste navegador.");
+  }
   ctx.scale(scale, scale);
 
   // Fundo geral claro
@@ -176,8 +267,9 @@ export function renderContrachequeCanvas(
   ctx.shadowBlur = 12;
   ctx.fillStyle = "#ffffff";
   ctx.font = "900 30px -apple-system, BlinkMacSystemFont, 'Montserrat', 'Segoe UI', Roboto, sans-serif";
-  ctx.letterSpacing = "5px";
+  setLetterSpacing(ctx, "5px");
   ctx.fillText(APP_BRAND, centerX, 42);
+  setLetterSpacing(ctx, "0px");
   ctx.restore();
 
   ctx.textAlign = "center";
@@ -199,9 +291,9 @@ export function renderContrachequeCanvas(
 
   ctx.fillStyle = "#38bdf8";
   ctx.font = "900 20px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-  ctx.letterSpacing = "2px";
+  setLetterSpacing(ctx, "2px");
   ctx.fillText("CONTRACHEQUE", centerX, 125);
-  ctx.letterSpacing = "0px";
+  setLetterSpacing(ctx, "0px");
 
   ctx.fillStyle = "#f0f9ff";
   ctx.font = "700 14.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
@@ -209,7 +301,7 @@ export function renderContrachequeCanvas(
 
   ctx.fillStyle = "#94a3b8";
   ctx.font = "400 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-  ctx.fillText(`Emitido em ${formatDateTimeBR(new Date())}  •  Conferência de valores fixos e comissões`, centerX, 169);
+  ctx.fillText(`Emitido em ${formatEmissaoBR(new Date())}  •  Conferência de valores fixos e comissões`, centerX, 169);
 
   let curY = headerH + 12;
 
@@ -217,8 +309,7 @@ export function renderContrachequeCanvas(
   ctx.fillStyle = "#e0f2fe";
   ctx.strokeStyle = "#7dd3fc";
   ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.roundRect(padX, curY, cardW, badgeH, 8);
+  roundedRectPath(ctx, padX, curY, cardW, badgeH, 8);
   ctx.fill();
   ctx.stroke();
 
@@ -236,9 +327,9 @@ export function renderContrachequeCanvas(
     ctx.textAlign = "left";
     ctx.fillStyle = "#64748b";
     ctx.font = "700 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-    ctx.letterSpacing = "0.8px";
+    setLetterSpacing(ctx, "0.8px");
     ctx.fillText(title.toUpperCase(), padX + 2, curY + 4);
-    ctx.letterSpacing = "0px";
+    setLetterSpacing(ctx, "0px");
     curY += 14;
   };
 
@@ -246,8 +337,7 @@ export function renderContrachequeCanvas(
     ctx.fillStyle = "#ffffff";
     ctx.strokeStyle = "#e2e8f0";
     ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(padX, curY, cardW, h, 10);
+    roundedRectPath(ctx, padX, curY, cardW, h, 10);
     ctx.fill();
     ctx.stroke();
   };
@@ -353,8 +443,7 @@ export function renderContrachequeCanvas(
   ctx.fillStyle = "#eff6ff";
   ctx.strokeStyle = "#93c5fd";
   ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.roundRect(padX + 16, boxesY, halfBoxW, totalBoxH, 8);
+  roundedRectPath(ctx, padX + 16, boxesY, halfBoxW, totalBoxH, 8);
   ctx.fill();
   ctx.stroke();
 
@@ -370,8 +459,7 @@ export function renderContrachequeCanvas(
   const rightBoxX = padX + 16 + halfBoxW + boxGap;
   ctx.fillStyle = "#ecfdf5";
   ctx.strokeStyle = "#6ee7b7";
-  ctx.beginPath();
-  ctx.roundRect(rightBoxX, boxesY, halfBoxW, totalBoxH, 8);
+  roundedRectPath(ctx, rightBoxX, boxesY, halfBoxW, totalBoxH, 8);
   ctx.fill();
   ctx.stroke();
 
@@ -390,8 +478,7 @@ export function renderContrachequeCanvas(
   drawCardBox(diarioBoxH);
 
   ctx.fillStyle = "#f1f5f9";
-  ctx.beginPath();
-  ctx.roundRect(padX + 1, curY + 1, cardW - 2, diarioHeaderH, [9, 9, 0, 0]);
+  roundedRectPath(ctx, padX + 1, curY + 1, cardW - 2, diarioHeaderH, 9, 9, 0, 0);
   ctx.fill();
 
   const drawSubHead = (startX: number, colW: number) => {
@@ -463,8 +550,7 @@ export function renderContrachequeCanvas(
   // Rodapé interno da tabela
   const footTableY = curY + diarioBoxH - diarioFooterH;
   ctx.fillStyle = "#f1f5f9";
-  ctx.beginPath();
-  ctx.roundRect(padX + 1, footTableY, cardW - 2, diarioFooterH - 1, [0, 0, 9, 9]);
+  roundedRectPath(ctx, padX + 1, footTableY, cardW - 2, diarioFooterH - 1, 0, 0, 9, 9);
   ctx.fill();
 
   ctx.strokeStyle = "#cbd5e1";
@@ -568,13 +654,22 @@ export function exportXLSX(rows: PagamentoRow[], res: PagamentoResumo) {
   ];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Contracheque");
-  XLSX.writeFile(wb, `${baseName(res)}.xlsx`);
+  const buffer = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  download(
+    new Blob([buffer], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    }),
+    `${baseName(res)}.xlsx`,
+  );
 }
 
 /* ------------------------------- PDF -------------------------------- */
 export function exportPDF(rows: PagamentoRow[], res: PagamentoResumo) {
   const canvas = renderContrachequeCanvas(rows, res);
   const imgData = canvas.toDataURL("image/png");
+  if (!imgData || imgData === "data:,") {
+    throw new Error("Não foi possível gerar a imagem do contracheque para PDF.");
+  }
   const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
@@ -593,15 +688,32 @@ export function exportPDF(rows: PagamentoRow[], res: PagamentoResumo) {
   const targetX = (pageW - targetW) / 2;
   const targetY = (pageH - targetH) / 2;
   pdf.addImage(imgData, "PNG", targetX, targetY, targetW, targetH, undefined, "FAST");
-  pdf.save(`${baseName(res)}.pdf`);
+  download(pdf.output("blob"), `${baseName(res)}.pdf`);
 }
 
 /* ------------------------------- PNG -------------------------------- */
-export function exportPNG(rows: PagamentoRow[], res: PagamentoResumo) {
+export async function exportPNG(rows: PagamentoRow[], res: PagamentoResumo): Promise<void> {
   const canvas = renderContrachequeCanvas(rows, res);
-  canvas.toBlob((b) => {
-    if (b) download(b, `${baseName(res)}.png`);
-  }, "image/png");
+  const filename = `${baseName(res)}.png`;
+  const dataUrl = canvas.toDataURL("image/png");
+  if (dataUrl && dataUrl !== "data:,") {
+    download(dataURLToBlob(dataUrl), filename);
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (!blob || blob.size === 0) {
+        reject(new Error("Não foi possível gerar a imagem PNG do contracheque."));
+        return;
+      }
+      try {
+        download(blob, filename);
+        resolve();
+      } catch (err) {
+        reject(err);
+      }
+    }, "image/png");
+  });
 }
 
 /* ------------------------------ DOCX -------------------------------- */

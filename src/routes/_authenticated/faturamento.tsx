@@ -153,6 +153,48 @@ function FolhaResumoCards({
   );
 }
 
+type ExportFormat = "pdf" | "xlsx" | "txt" | "docx" | "png";
+
+function ExportarFolhaMenu({
+  isManual,
+  disabled,
+  exporting,
+  onExport,
+}: {
+  isManual: boolean;
+  disabled: boolean;
+  exporting: boolean;
+  onExport: (tipo: ExportFormat, isManual: boolean) => void | Promise<void>;
+}) {
+  const sufixo = isManual ? " Manual" : "";
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" size="sm" variant="outline" disabled={disabled || exporting}>
+          <FileDown className="h-4 w-4 mr-1" /> {exporting ? "Exportando..." : "Exportar"}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem className="cursor-pointer" onSelect={() => void onExport("pdf", isManual)}>
+          <FileText className="h-4 w-4 mr-2" /> PDF (Contracheque{sufixo})
+        </DropdownMenuItem>
+        <DropdownMenuItem className="cursor-pointer" onSelect={() => void onExport("xlsx", isManual)}>
+          <FileSpreadsheet className="h-4 w-4 mr-2" /> Excel (.xlsx)
+        </DropdownMenuItem>
+        <DropdownMenuItem className="cursor-pointer" onSelect={() => void onExport("txt", isManual)}>
+          <FileDown className="h-4 w-4 mr-2" /> TXT
+        </DropdownMenuItem>
+        <DropdownMenuItem className="cursor-pointer" onSelect={() => void onExport("docx", isManual)}>
+          <FileType className="h-4 w-4 mr-2" /> Word (.docx)
+        </DropdownMenuItem>
+        <DropdownMenuItem className="cursor-pointer" onSelect={() => void onExport("png", isManual)}>
+          <FileImage className="h-4 w-4 mr-2" /> PNG (Contracheque{sufixo})
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 export const Route = createFileRoute("/_authenticated/faturamento")({
   head: () => ({
     meta: [
@@ -197,6 +239,7 @@ function FaturamentoPage() {
   const [mes, setMes] = useState(hoje.getMonth() + 1);
   const [selId, setSelId] = useState<string | null>(null);
   const [valorLote, setValorLote] = useState<string>("");
+  const [exporting, setExporting] = useState(false);
 
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Funcionario | null>(null);
@@ -396,20 +439,24 @@ function FaturamentoPage() {
     };
   }
 
-  async function exportar(tipo: "pdf" | "xlsx" | "txt" | "docx" | "png", isManual: boolean) {
-    if (!selecionado) return;
+  async function exportar(tipo: ExportFormat, isManual: boolean) {
+    if (!selecionado || exporting) return;
+    setExporting(true);
     try {
       const res = resumoExport(isManual);
       const rows = isManual ? pagamentosManual : pagamentosAuto;
       if (tipo === "pdf") exportPDF(rows, res);
       else if (tipo === "xlsx") exportXLSX(rows, res);
       else if (tipo === "txt") exportTXT(rows, res);
-      else if (tipo === "png") exportPNG(rows, res);
+      else if (tipo === "png") await exportPNG(rows, res);
       else await exportDOCX(rows, res);
       const nomeDoc = tipo === "pdf" || tipo === "png" ? "Contracheque" : `Planilha ${isManual ? "manual" : "automática"}`;
       toast.success(`${nomeDoc} exportado (${tipo.toUpperCase()}).`);
     } catch (e: any) {
+      console.error("[faturamento] Falha ao exportar:", e);
       toast.error(e?.message ?? "Falha ao exportar.");
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -633,18 +680,7 @@ function FaturamentoPage() {
                     {anos.map((a) => <SelectItem key={a} value={String(a)}>{a}</SelectItem>)}
                   </SelectContent>
                 </Select>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button size="sm" variant="outline" disabled={!selecionado}><FileDown className="h-4 w-4 mr-1" /> Exportar</Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => exportar("pdf", false)}><FileText className="h-4 w-4 mr-2" /> PDF (Contracheque)</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => exportar("xlsx", false)}><FileSpreadsheet className="h-4 w-4 mr-2" /> Excel (.xlsx)</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => exportar("txt", false)}><FileDown className="h-4 w-4 mr-2" /> TXT</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => exportar("docx", false)}><FileType className="h-4 w-4 mr-2" /> Word (.docx)</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => exportar("png", false)}><FileImage className="h-4 w-4 mr-2" /> PNG (Contracheque)</DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <ExportarFolhaMenu isManual={false} disabled={!selecionado} exporting={exporting} onExport={exportar} />
               </div>
             </div>
 
@@ -748,18 +784,7 @@ function FaturamentoPage() {
                 <Button size="sm" variant="outline" onClick={zerarMesManual} title="Zerar valores manuais deste mês">
                   <RotateCcw className="h-4 w-4 mr-1 text-destructive" /> Zerar Mês
                 </Button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button size="sm" variant="outline" disabled={!selecionado}><FileDown className="h-4 w-4 mr-1" /> Exportar</Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => exportar("pdf", true)}><FileText className="h-4 w-4 mr-2" /> PDF (Contracheque Manual)</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => exportar("xlsx", true)}><FileSpreadsheet className="h-4 w-4 mr-2" /> Excel (.xlsx)</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => exportar("txt", true)}><FileDown className="h-4 w-4 mr-2" /> TXT</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => exportar("docx", true)}><FileType className="h-4 w-4 mr-2" /> Word (.docx)</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => exportar("png", true)}><FileImage className="h-4 w-4 mr-2" /> PNG (Contracheque Manual)</DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <ExportarFolhaMenu isManual={true} disabled={!selecionado} exporting={exporting} onExport={exportar} />
               </div>
             </div>
 
