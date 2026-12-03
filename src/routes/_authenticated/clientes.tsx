@@ -1467,13 +1467,13 @@ function ClientesPage() {
                       let cls = `${sm.color} border`;
                       let label: string = sm.label;
                       if (dias !== null) {
-                        if (dias < 0) { cls = "bg-red-500/20 text-red-400 border border-red-500/40"; label = "VENCIDO"; }
-                        else if (dias === 0) { cls = "bg-yellow-500/20 text-yellow-400 border border-yellow-500/40"; label = "HOJE"; }
+                        if (dias < 0) { cls = "bg-red-600 text-white border border-red-500 shadow-xs"; label = "VENCIDO"; }
+                        else if (dias === 0) { cls = "bg-amber-500 text-slate-950 border border-amber-400 shadow-xs"; label = "VENCE HOJE"; }
                         else if (dias === 1) { cls = "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40"; label = "VENCE 1"; }
                         else if (dias === 2) { cls = "bg-blue-500/20 text-blue-400 border border-blue-500/40"; label = "VENCE 2"; }
-                        else { cls = "border"; label = "ATIVO"; }
+                        else { cls = "bg-emerald-600 text-white border border-emerald-500 shadow-xs"; label = "ATIVO"; }
                       }
-                      return <Badge className={`${cls} text-[10px] px-1.5 py-0.5 font-semibold whitespace-nowrap`}>{label}</Badge>;
+                      return <Badge className={`${cls} text-[10px] px-2 py-0.5 font-extrabold whitespace-nowrap`}>{label}</Badge>;
                     })()}</TableCell>}
                     {showCol("Dias") && (
                       <TableCell className="whitespace-nowrap">

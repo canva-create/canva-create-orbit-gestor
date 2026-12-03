@@ -6,13 +6,10 @@ import {
   ClipboardCopy,
   Clock,
   Copy,
-  Eye,
   KeyRound,
   MessageCircle,
-  Phone,
   Server,
   Tv,
-  User,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,13 +27,18 @@ import {
   getValidadeMeta,
   isClienteAtivo,
   isClienteVencido,
-  maskPhoneBR,
   statusMeta,
   whatsappLink,
   type ClienteDestino,
 } from "@/lib/iptv";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+
+export const SEARCH_ROW_HOVER_CLASS =
+  "border-l-4 border-l-transparent transition-all duration-150 hover:bg-sky-500/15 hover:border-l-sky-400 hover:ring-1 hover:ring-inset hover:ring-sky-400/50 hover:shadow-[inset_0_0_24px_rgba(56,189,248,0.14)]";
+
+export const SEARCH_ROW_ACTIVE_CLASS =
+  "bg-sky-500/20 border-l-sky-400 ring-1 ring-inset ring-sky-400/60 shadow-[inset_0_0_24px_rgba(56,189,248,0.18)]";
 
 export type BalloonLayout = {
   top: number;
@@ -301,18 +303,13 @@ export function VencimentoCopyPill({
       type="button"
       onClick={(e) => void triggerCopy(validade.dataFormatada, "Vencimento", e)}
       title={`Copiar vencimento (${validade.dataFormatada} • ${validade.validadeLabel})`}
-      className={cn(
-        "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-extrabold tabular-nums transition-colors hover:brightness-110 cursor-pointer whitespace-nowrap",
-        validade.boxClass,
-        validade.dateTextClass
-      )}
+      className="group inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-semibold tabular-nums text-foreground hover:bg-accent transition-colors cursor-pointer whitespace-nowrap"
     >
-      <Calendar className="h-3 w-3 shrink-0" />
       <span>{validade.dataFormatada}</span>
       {copied ? (
-        <Check className="h-3 w-3 text-emerald-400 shrink-0" />
+        <Check className="h-3 w-3 text-emerald-500 shrink-0" />
       ) : (
-        <Copy className="h-2.5 w-2.5 opacity-60 shrink-0" />
+        <Copy className="h-2.5 w-2.5 opacity-0 group-hover:opacity-70 transition-opacity shrink-0" />
       )}
     </button>
   );
@@ -342,19 +339,17 @@ export function ValidadeDiasPill({
     <span
       title={validade.validadeLabel}
       className={cn(
-        "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-extrabold tabular-nums whitespace-nowrap",
-        validade.pillClass
+        "text-xs font-bold tabular-nums whitespace-nowrap",
+        validade.dateTextClass
       )}
     >
-      <Clock className="h-3 w-3 shrink-0" />
-      <span>{text}</span>
+      {text}
     </span>
   );
 }
 
 export function ClienteValidadeBanner({
   cliente,
-  variant = "compact",
   className,
 }: {
   cliente: any;
@@ -363,119 +358,66 @@ export function ClienteValidadeBanner({
 }) {
   const validade = getValidadeMeta(cliente?.data_vencimento);
 
-  if (variant === "hero") {
-    return (
-      <div
-        className={cn(
-          "rounded-xl border-2 p-3 sm:p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-2.5",
-          validade.boxClass,
-          className
-        )}
-      >
-        <div className="flex flex-col gap-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-            Data de Vencimento
-          </span>
-          <DateHighlightButton
-            icon={<Calendar className={cn("h-4 w-4 shrink-0", validade.dateTextClass)} />}
-            label="Vencimento"
-            value={cliente?.data_vencimento ? validade.dataFormatada : "Sem data"}
-            copyValue={cliente?.data_vencimento ? validade.dataFormatada : ""}
-            containerClassName="border-border/50 bg-background/85 justify-between w-full py-1.5"
-            valueClassName={cn("text-sm sm:text-base", validade.dateTextClass)}
-          />
-        </div>
-
-        <div className="flex flex-col gap-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-            Situação de Validade
-          </span>
-          <DateHighlightButton
-            icon={<Clock className={cn("h-4 w-4 shrink-0", validade.dateTextClass)} />}
-            label="Validade"
-            value={validade.validadeLabel}
-            copyValue={validade.dias !== null ? validade.validadeLabel : ""}
-            containerClassName={cn(validade.pillClass, "justify-between w-full py-1.5")}
-            valueClassName="text-xs sm:text-sm"
-          />
-        </div>
-
-        <div className="flex flex-col gap-1">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-            Data de Início
-          </span>
-          <DateHighlightButton
-            icon={<Calendar className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
-            label="Início"
-            value={cliente?.data_inicio ? formatDateBR(cliente.data_inicio) : "-"}
-            copyValue={cliente?.data_inicio ? formatDateBR(cliente.data_inicio) : ""}
-            containerClassName="border-border/50 bg-background/75 justify-between w-full py-1.5"
-            valueClassName="text-sm text-foreground"
-          />
-        </div>
-
-        {cliente?.deleted_at && (
-          <div className="sm:col-span-3 pt-1">
-            <DateHighlightButton
-              icon={<Clock className="h-3.5 w-3.5 shrink-0 text-orange-400" />}
-              label="Excluído em"
-              value={formatDateTimeBR(cliente.deleted_at)}
-              copyValue={formatDateTimeBR(cliente.deleted_at)}
-              containerClassName="border-orange-500/40 bg-orange-500/10 text-orange-400"
-              valueClassName="text-xs text-orange-300"
-            />
-          </div>
-        )}
-      </div>
-    );
-  }
-
   return (
     <div
       className={cn(
-        "rounded-lg border px-2.5 py-1.5 flex items-center flex-wrap gap-2",
-        validade.boxClass,
+        "rounded-lg border border-border/70 bg-muted/25 p-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2",
         className
       )}
     >
-      <DateHighlightButton
-        icon={<Calendar className={cn("h-3.5 w-3.5 shrink-0", validade.dateTextClass)} />}
-        label="Vencimento"
-        value={cliente?.data_vencimento ? validade.dataFormatada : "Sem data"}
-        copyValue={cliente?.data_vencimento ? validade.dataFormatada : ""}
-        containerClassName="border-border/50 bg-background/85"
-        valueClassName={cn("text-xs sm:text-sm", validade.dateTextClass)}
-      />
-
-      <DateHighlightButton
-        icon={<Clock className={cn("h-3.5 w-3.5 shrink-0", validade.dateTextClass)} />}
-        label="Validade"
-        value={validade.validadeLabel}
-        copyValue={validade.dias !== null ? validade.validadeLabel : ""}
-        containerClassName={validade.pillClass}
-        valueClassName="text-xs sm:text-sm"
-      />
-
-      {cliente?.data_inicio && (
+      <div className="flex flex-col gap-1">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          Data de Vencimento
+        </span>
         <DateHighlightButton
-          icon={<Calendar className="h-3 w-3 shrink-0 text-muted-foreground" />}
-          label="Início"
-          value={formatDateBR(cliente.data_inicio)}
-          copyValue={formatDateBR(cliente.data_inicio)}
-          containerClassName="border-border/50 bg-background/75"
-          valueClassName="text-xs text-foreground"
+          icon={<Calendar className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+          label="Vencimento"
+          value={cliente?.data_vencimento ? validade.dataFormatada : "Sem data"}
+          copyValue={cliente?.data_vencimento ? validade.dataFormatada : ""}
+          containerClassName="border-border/60 bg-background/80 justify-between w-full py-1"
+          valueClassName="text-sm text-foreground"
         />
-      )}
+      </div>
+
+      <div className="flex flex-col gap-1">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          Situação de Validade
+        </span>
+        <DateHighlightButton
+          icon={<Clock className={cn("h-3.5 w-3.5 shrink-0", validade.dateTextClass)} />}
+          label="Validade"
+          value={validade.validadeLabel}
+          copyValue={validade.dias !== null ? validade.validadeLabel : ""}
+          containerClassName={cn(validade.pillClass, "justify-between w-full py-1")}
+          valueClassName="text-xs sm:text-sm"
+        />
+      </div>
+
+      <div className="flex flex-col gap-1">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          Data de Início
+        </span>
+        <DateHighlightButton
+          icon={<Calendar className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+          label="Início"
+          value={cliente?.data_inicio ? formatDateBR(cliente.data_inicio) : "-"}
+          copyValue={cliente?.data_inicio ? formatDateBR(cliente.data_inicio) : ""}
+          containerClassName="border-border/60 bg-background/80 justify-between w-full py-1"
+          valueClassName="text-sm text-foreground"
+        />
+      </div>
 
       {cliente?.deleted_at && (
-        <DateHighlightButton
-          icon={<Clock className="h-3 w-3 shrink-0 text-orange-400" />}
-          label="Excluído em"
-          value={formatDateTimeBR(cliente.deleted_at)}
-          copyValue={formatDateTimeBR(cliente.deleted_at)}
-          containerClassName="border-orange-500/40 bg-orange-500/10 text-orange-400"
-          valueClassName="text-xs text-orange-300"
-        />
+        <div className="sm:col-span-3 pt-0.5">
+          <DateHighlightButton
+            icon={<Clock className="h-3.5 w-3.5 shrink-0 text-orange-400" />}
+            label="Excluído em"
+            value={formatDateTimeBR(cliente.deleted_at)}
+            copyValue={formatDateTimeBR(cliente.deleted_at)}
+            containerClassName="border-orange-500/40 bg-orange-500/10 text-orange-400"
+            valueClassName="text-xs text-orange-300"
+          />
+        </div>
       )}
     </div>
   );
@@ -489,7 +431,6 @@ type ClienteSearchResultRowProps = {
   isHighlighted?: boolean;
   navigateLabel?: string;
   onNavigate: () => void;
-  onOpenDetails?: () => void;
 };
 
 export function ClienteSearchResultRow({
@@ -500,34 +441,34 @@ export function ClienteSearchResultRow({
   isHighlighted = false,
   navigateLabel,
   onNavigate,
-  onOpenDetails,
 }: ClienteSearchResultRowProps) {
   const validade = getValidadeMeta(c.data_vencimento);
   const creds = getClientCredentials(c);
   const contasVinculadas = encontrarContasVinculadas(c, allClientes, true);
   const isMulti = contasVinculadas.length > 1;
-  const phoneFormatted = c.telefone ? maskPhoneBR(c.telefone) : "";
 
   const stBadge = c.deleted_at
-    ? { label: "EXCLUÍDO", color: "bg-orange-500/20 text-orange-400 border-orange-500/40" }
+    ? { label: "EXCLUÍDO", color: "bg-orange-600 text-white border-orange-500 shadow-xs font-extrabold" }
     : isClienteVencido(c)
-    ? { label: "VENCIDO", color: "bg-red-500/20 text-red-400 border-red-500/40" }
+    ? { label: "VENCIDO", color: "bg-red-600 text-white border-red-500 shadow-xs font-extrabold" }
+    : isClienteAtivo(c) && validade.dias === 0
+    ? { label: "VENCE HOJE", color: "bg-amber-500 text-slate-950 border-amber-400 shadow-xs font-extrabold" }
     : isClienteAtivo(c)
-    ? { label: "ATIVO", color: "bg-emerald-500/20 text-emerald-400 border-emerald-500/40" }
-    : statusMeta(c.status);
+    ? { label: "ATIVO", color: "bg-emerald-600 text-white border-emerald-500 shadow-xs font-extrabold" }
+    : { ...statusMeta(c.status), color: "border-border/70 bg-muted/60 text-foreground font-semibold" };
 
   const actionText = navigateLabel ?? (isCurrentTab ? "Localizar" : "Ir para aba");
 
   return (
     <div
       className={cn(
-        "p-3 sm:px-4 sm:py-3 border-l-4 hover:bg-accent/50 transition-colors flex flex-col lg:flex-row lg:items-center justify-between gap-2.5",
-        validade.accentBorderClass,
-        isHighlighted && "bg-accent/80 ring-1 ring-inset ring-primary/40"
+        "p-2.5 sm:px-4 sm:py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2",
+        SEARCH_ROW_HOVER_CLASS,
+        isHighlighted && SEARCH_ROW_ACTIVE_CLASS
       )}
     >
-      <div className="min-w-0 flex-1 space-y-2">
-        {/* Linha 1: Nome copiável + badges de status/localização + botão rápido de copiar nome */}
+      <div className="min-w-0 flex-1 space-y-1.5">
+        {/* Linha 1: Nome copiável + status em destaque principal (Ativo / Vence Hoje / Vencido) + localização */}
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
@@ -539,113 +480,81 @@ export function ClienteSearchResultRow({
           </button>
           <button
             type="button"
-            onClick={() => copiarCampoCliente(c.nome, "Nome")}
+            onClick={(e) => {
+              e.stopPropagation();
+              void copiarCampoCliente(c.nome, "Nome");
+            }}
             title="Copiar nome do cliente"
             aria-label={`Copiar nome de ${c.nome}`}
             className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border/60 bg-background/70 hover:bg-accent hover:border-primary/40 text-muted-foreground hover:text-foreground transition-colors cursor-pointer shrink-0"
           >
             <Copy className="h-3 w-3" />
           </button>
-          <Badge variant="outline" className={cn("text-[10px] px-1.5 py-0 font-medium", stBadge.color)}>
+          <Badge variant="outline" className={cn("text-[11px] px-2.5 py-0.5 tracking-wide", stBadge.color)}>
             {stBadge.label}
           </Badge>
           {isMulti && (
-            <Badge className="text-[10px] px-1.5 py-0 bg-purple-500/15 border border-purple-500/30 text-purple-400 font-semibold">
+            <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-border/70 text-muted-foreground">
               {contasVinculadas.length} Contas
             </Badge>
           )}
-          <Badge variant="outline" className={cn("text-[10px] px-1.5 py-0", destino.badgeClass)}>
+          <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-border/70 text-muted-foreground">
             {isCurrentTab ? `${destino.label} (aba atual)` : destino.label}
-          </Badge>
-          <Badge
-            variant="outline"
-            className={cn(
-              "text-[10px] px-1.5 py-0",
-              c.status_pagamento === "pago"
-                ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
-                : "bg-red-500/15 text-red-400 border-red-500/30"
-            )}
-          >
-            {c.status_pagamento === "pago" ? "PAGO" : "DEVENDO"}
           </Badge>
         </div>
 
-        {/* Linha 2: Destaque principal de Vencimento, Validade e Início (todos copiáveis) */}
-        <ClienteValidadeBanner cliente={c} variant="compact" />
-
-        {/* Linha 3: Chips copiáveis com os demais dados disponíveis do cliente */}
+        {/* Linha 2: Resumo compacto padrão (Servidor, App, Vencimento, Validade) */}
         <div className="flex items-center flex-wrap gap-1.5">
-          {phoneFormatted && (
-            <CopyChip
-              label="Tel"
-              value={phoneFormatted}
-              copyValue={String(c.telefone)}
-              icon={<Phone className="h-3 w-3 text-emerald-400 shrink-0" />}
-              className="text-emerald-400"
-            />
-          )}
           {c.servidor?.nome && (
             <CopyChip
               label="Servidor"
               value={c.servidor.nome}
-              icon={<Server className="h-3 w-3 text-slate-300 shrink-0" />}
+              icon={<Server className="h-3 w-3 text-muted-foreground shrink-0" />}
             />
           )}
           {c.aplicativo && (
             <CopyChip
               label="App"
               value={c.aplicativo}
-              icon={<Tv className="h-3 w-3 text-cyan-400 shrink-0" />}
-              className="text-cyan-400"
+              icon={<Tv className="h-3 w-3 text-muted-foreground shrink-0" />}
             />
           )}
-          {creds.mac && (
+          {c.data_vencimento && (
             <CopyChip
-              label="MAC"
-              value={creds.mac}
-              className="font-mono text-[11px]"
+              label="Vencimento"
+              value={validade.dataFormatada}
+              copyValue={validade.dataFormatada}
+              icon={<Calendar className="h-3 w-3 text-muted-foreground shrink-0" />}
+              className="tabular-nums"
             />
           )}
-          {creds.device && (
+          {validade.dias !== null && (
             <CopyChip
-              label="Device"
-              value={creds.device}
-              className="font-mono text-[11px]"
+              label="Validade"
+              value={validade.validadeLabel}
+              copyValue={validade.validadeLabel}
+              icon={<Clock className="h-3 w-3 text-muted-foreground shrink-0" />}
+              className="tabular-nums"
             />
           )}
-          {creds.usuario && (
+          {c.deleted_at && (
             <CopyChip
-              label="Usuário"
-              value={creds.usuario}
-              className="font-mono text-[11px]"
-            />
-          )}
-          {creds.senha && (
-            <CopyChip
-              label="Senha"
-              value={creds.senha}
-              className="font-mono text-[11px]"
-            />
-          )}
-          {c.observacao && (
-            <CopyChip
-              label="Obs"
-              value={c.observacao}
-              className="max-w-[260px] sm:max-w-sm"
+              label="Excluído em"
+              value={formatDateTimeBR(c.deleted_at)}
             />
           )}
         </div>
       </div>
 
-      {/* Barra de ações rápidas */}
-      <div className="flex items-center flex-wrap justify-end gap-1.5 shrink-0 pt-2 lg:pt-0 border-t border-border/40 lg:border-t-0">
+      {/* Barra de ações rápidas (estilo padrão, sem Nome e sem Ficha) */}
+      <div className="flex items-center flex-wrap justify-end gap-1.5 shrink-0 pt-1.5 lg:pt-0 border-t border-border/40 lg:border-t-0">
         <Button
           type="button"
           size="sm"
           variant="outline"
           title={isMulti ? "Copiar comprovante individual" : "Copiar comprovante"}
           onClick={() => copiarComprovanteCliente(c, allClientes, true)}
-          className="h-8 px-2.5 text-xs text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/15 gap-1"
+          className="h-7 px-2.5 text-xs gap-1"
         >
           <ClipboardCopy className="h-3.5 w-3.5" />
           <span>Comprovante</span>
@@ -658,7 +567,7 @@ export function ClienteSearchResultRow({
             variant="outline"
             title={`Copiar comprovante coletivo (${contasVinculadas.length} contas)`}
             onClick={() => copiarComprovanteCliente(c, allClientes, false)}
-            className="h-8 px-2.5 text-xs text-purple-400 hover:text-purple-300 hover:bg-purple-500/15 gap-1"
+            className="h-7 px-2.5 text-xs gap-1"
           >
             <ClipboardCopy className="h-3.5 w-3.5" />
             <span>Coletivo ({contasVinculadas.length})</span>
@@ -672,7 +581,7 @@ export function ClienteSearchResultRow({
             variant="outline"
             title="Copiar dados de acesso / credenciais"
             onClick={() => copiarCampoCliente(montarTextoCredenciais(c), "Credenciais")}
-            className="h-8 px-2.5 text-xs gap-1"
+            className="h-7 px-2.5 text-xs gap-1"
           >
             <KeyRound className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Credenciais</span>
@@ -686,7 +595,7 @@ export function ClienteSearchResultRow({
             variant="outline"
             title="Abrir WhatsApp"
             onClick={() => window.open(whatsappLink(c.telefone), "_blank")}
-            className="h-8 px-2.5 text-xs text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/15 gap-1"
+            className="h-7 px-2.5 text-xs gap-1"
           >
             <MessageCircle className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">WhatsApp</span>
@@ -697,35 +606,9 @@ export function ClienteSearchResultRow({
           type="button"
           size="sm"
           variant="outline"
-          title="Copiar nome do cliente"
-          onClick={() => copiarCampoCliente(c.nome, "Nome")}
-          className="h-8 px-2.5 text-xs gap-1 hidden sm:inline-flex"
-        >
-          <User className="h-3.5 w-3.5" />
-          <span>Nome</span>
-        </Button>
-
-        {onOpenDetails && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            title="Ver detalhes completos"
-            onClick={onOpenDetails}
-            className="h-8 px-2.5 text-xs text-blue-400 hover:text-blue-300 hover:bg-blue-500/15 gap-1"
-          >
-            <Eye className="h-3.5 w-3.5" />
-            <span>Ficha</span>
-          </Button>
-        )}
-
-        <Button
-          type="button"
-          size="sm"
-          variant="default"
           title="Ir para o cadastro do cliente"
           onClick={onNavigate}
-          className="h-8 px-3 text-xs gap-1 font-semibold"
+          className="h-7 px-2.5 text-xs gap-1 font-semibold"
         >
           <span>{actionText}</span>
           <ArrowRight className="h-3.5 w-3.5" />

@@ -32,7 +32,6 @@ import {
   RotateCcw,
   Sparkles,
   Save,
-  CheckCircle2,
 } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { APP_NAME } from "@/lib/app-version";
@@ -54,10 +53,90 @@ import {
   fetchFinanceiro,
   agruparPorDia,
   apurarMes,
+  calcularResumoFolha,
   diasNoMes,
-  localISODate,
   type Funcionario,
+  type LinhaApuracao,
+  type ResumoFolha,
 } from "@/lib/faturamento";
+
+function buildPagamentosRows(
+  linhas: LinhaApuracao[],
+  pct: number,
+  baseLabel: string,
+  isManual: boolean,
+): PagamentoRow[] {
+  return linhas.map((l) => {
+    let descricao: string;
+    if (l.futuro) {
+      descricao = "Dia futuro";
+    } else if (l.comissao > 0) {
+      descricao = isManual ? `${pct}% s/ manual` : `${pct}% s/ ${baseLabel}`;
+    } else {
+      descricao = isManual ? "Sem lançamento" : "Sem movimentação";
+    }
+    return {
+      dia: l.dia,
+      faturamento: l.base,
+      comissao: l.comissao,
+      descricao,
+      futuro: l.futuro,
+    };
+  });
+}
+
+function FolhaResumoCards({
+  resumo,
+  baseLabel,
+}: {
+  resumo: ResumoFolha;
+  baseLabel: string;
+}) {
+  return (
+    <div className="grid gap-2 grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 mb-3">
+      <StatCard
+        size="sm"
+        label="Salário fixo"
+        value={currencyBRL(resumo.fixo)}
+        icon={Wallet}
+        tone="purple"
+        sub={`${resumo.totalDiasMes} dias • ${currencyBRL(resumo.fixoDiario)}/dia`}
+      />
+      <StatCard
+        size="sm"
+        label="Soma das comissões"
+        value={currencyBRL(resumo.totalComissoes)}
+        icon={TrendingUp}
+        tone="green"
+        sub={`Em ${resumo.decorridos} dia(s) • ${baseLabel}: ${currencyBRL(resumo.baseMes)}`}
+      />
+      <StatCard
+        size="sm"
+        label="Média comissão / dia"
+        value={currencyBRL(resumo.mediaComissaoDia)}
+        icon={CalendarDays}
+        tone="yellow"
+        sub={`${currencyBRL(resumo.totalComissoes)} ÷ ${resumo.decorridos} dia(s)`}
+      />
+      <StatCard
+        size="sm"
+        label="Total recebido"
+        value={currencyBRL(resumo.totalRecebido)}
+        icon={Wallet}
+        tone="blue"
+        sub={`Fixo ${resumo.decorridos}/${resumo.totalDiasMes}d (${currencyBRL(resumo.fixoProporcional)}) + comissões`}
+      />
+      <StatCard
+        size="sm"
+        label="Salário fixo + Comissões"
+        value={currencyBRL(resumo.salarioFixoMaisComissoes)}
+        icon={Calculator}
+        tone="green"
+        sub={`Fixo integral + comissões até o dia`}
+      />
+    </div>
+  );
+}
 
 export const Route = createFileRoute("/_authenticated/faturamento")({
   head: () => ({
@@ -78,7 +157,7 @@ const emptyForm = {
   cargo: "",
   data_admissao: "",
   salario_fixo: "0",
-  diaria_minima: "50",
+  diaria_minima: "0",
   percentual: "5",
   base_calculo: "faturamento" as "faturamento" | "lucro",
   ativo: true,
@@ -239,75 +318,16 @@ function FaturamentoPage() {
     [selecionado, porDia, ano, mes],
   );
 
-  const resumoAuto = useMemo(() => {
-    if (!selecionado) return null;
-    const total = diasNoMes(ano, mes);
-    const hojeISO = localISODate(hoje);
-    const mesAtual = `${ano}-${String(mes).padStart(2, "0")}` === hojeISO.slice(0, 7);
-    const decorridos = mesAtual ? Math.min(total, Number(hojeISO.slice(8, 10))) : total;
-    const acumulado = linhasAuto.reduce((s, l) => s + l.considerado, 0);
-    const fatMes = linhasAuto.reduce((s, l) => s + l.faturamento, 0);
-    const mediaDiaria = decorridos > 0 ? fatMes / decorridos : 0;
-    
-    // Autosoma de todas as comissões do dia geradas até o momento
-    const totalComissoes = linhasAuto.filter((l) => !l.futuro).reduce((s, l) => s + l.comissao, 0);
-    // Média de Comissão do Dia = soma de todas as comissões dividida pelo total de dias decorridos
-    const mediaComissaoDia = decorridos > 0 ? totalComissoes / decorridos : 0;
-    
-    const fixo = Number(selecionado.salario_fixo || 0);
-    // Total previsto = média vezes o total de dias do mês mais o salário fixo
-    const totalPrevisto = (mediaComissaoDia * total) + fixo;
-
-    const totalDiariaMinima = linhasAuto.filter((l) => !l.futuro).reduce((s, l) => s + l.diaria, 0);
-
-    return {
-      total,
-      decorridos,
-      acumulado,
-      fatMes,
-      mediaDiaria,
-      totalComissoes,
-      mediaComissaoDia,
-      fixo,
-      totalPrevisto,
-      totalDiariaMinima,
-      diariasAplicadas: linhasAuto.filter((l) => l.usouDiaria).length,
-      comissoes: totalComissoes,
-      diarias: linhasAuto.filter((l) => l.usouDiaria).reduce((s, l) => s + l.diaria, 0),
-    };
-  }, [linhasAuto, selecionado, ano, mes]);
-
-  const totalRecebidoAuto = useMemo(() => {
-    if (!resumoAuto) return 0;
-    const fixoProporcional = resumoAuto.total > 0 ? (resumoAuto.fixo * resumoAuto.decorridos) / resumoAuto.total : 0;
-    return fixoProporcional + resumoAuto.acumulado;
-  }, [resumoAuto]);
+  const resumoAuto = useMemo(
+    () => (selecionado ? calcularResumoFolha(selecionado, linhasAuto, ano, mes) : null),
+    [linhasAuto, selecionado, ano, mes],
+  );
 
   const pagamentosAuto: PagamentoRow[] = useMemo(() => {
     if (!selecionado) return [];
     const pct = Number(selecionado.percentual || 0);
     const baseLabel = selecionado.base_calculo === "lucro" ? "lucro" : "faturamento";
-    return linhasAuto.map((l) => {
-      let descricao: string;
-      if (l.futuro) {
-        descricao = "Dia futuro — sem lançamento de pagamento";
-      } else if (l.usouDiaria) {
-        descricao = `Diária mínima garantida (${currencyBRL(l.diaria)}) — comissão de ${pct}% sobre ${baseLabel} do dia (${currencyBRL(l.base)}) resultou em ${currencyBRL(l.comissao)}, valor inferior à diária`;
-      } else if (l.considerado > 0) {
-        descricao = `Comissão de ${pct}% sobre ${baseLabel} do dia (${currencyBRL(l.base)}) = ${currencyBRL(l.comissao)} — superior à diária mínima de ${currencyBRL(l.diaria)}`;
-      } else {
-        descricao = "Sem movimentação e sem diária mínima configurada";
-      }
-      return {
-        dia: l.dia,
-        faturamento: l.base,
-        diaria: l.diaria,
-        comissao: l.comissao,
-        considerado: l.considerado,
-        acumulado: l.acumulado,
-        descricao,
-      };
-    });
+    return buildPagamentosRows(linhasAuto, pct, baseLabel, false);
   }, [linhasAuto, selecionado]);
 
   /* ---------- Apuração MODO MANUAL ---------- */
@@ -323,89 +343,37 @@ function FaturamentoPage() {
     return apurarMes(selecionado, porDiaManual, ano, mes);
   }, [selecionado, manualMap, ano, mes]);
 
-  const resumoManual = useMemo(() => {
-    if (!selecionado) return null;
-    const total = diasNoMes(ano, mes);
-    const hojeISO = localISODate(hoje);
-    const mesAtual = `${ano}-${String(mes).padStart(2, "0")}` === hojeISO.slice(0, 7);
-    const decorridos = mesAtual ? Math.min(total, Number(hojeISO.slice(8, 10))) : total;
-    const acumulado = linhasManual.reduce((s, l) => s + l.considerado, 0);
-    const fatMes = linhasManual.reduce((s, l) => s + l.faturamento, 0);
-    const mediaDiaria = decorridos > 0 ? fatMes / decorridos : 0;
-    
-    // Autosoma de todas as comissões do dia geradas até o momento
-    const totalComissoes = linhasManual.filter((l) => !l.futuro).reduce((s, l) => s + l.comissao, 0);
-    // Média de Comissão do Dia = soma de todas as comissões dividida pelo total de dias decorridos
-    const mediaComissaoDia = decorridos > 0 ? totalComissoes / decorridos : 0;
-    
-    const fixo = Number(selecionado.salario_fixo || 0);
-    // Total previsto = média vezes o total de dias do mês mais o salário fixo
-    const totalPrevisto = (mediaComissaoDia * total) + fixo;
-
-    const totalDiariaMinima = linhasManual.filter((l) => !l.futuro).reduce((s, l) => s + l.diaria, 0);
-
-    return {
-      total,
-      decorridos,
-      acumulado,
-      fatMes,
-      mediaDiaria,
-      totalComissoes,
-      mediaComissaoDia,
-      fixo,
-      totalPrevisto,
-      totalDiariaMinima,
-      diariasAplicadas: linhasManual.filter((l) => l.usouDiaria).length,
-      comissoes: totalComissoes,
-      diarias: linhasManual.filter((l) => l.usouDiaria).reduce((s, l) => s + l.diaria, 0),
-    };
-  }, [linhasManual, selecionado, ano, mes]);
-
-  const totalRecebidoManual = useMemo(() => {
-    if (!resumoManual) return 0;
-    const fixoProporcional = resumoManual.total > 0 ? (resumoManual.fixo * resumoManual.decorridos) / resumoManual.total : 0;
-    return fixoProporcional + resumoManual.acumulado;
-  }, [resumoManual]);
+  const resumoManual = useMemo(
+    () => (selecionado ? calcularResumoFolha(selecionado, linhasManual, ano, mes) : null),
+    [linhasManual, selecionado, ano, mes],
+  );
 
   const pagamentosManual: PagamentoRow[] = useMemo(() => {
     if (!selecionado) return [];
     const pct = Number(selecionado.percentual || 0);
     const baseLabel = selecionado.base_calculo === "lucro" ? "lucro" : "faturamento";
-    return linhasManual.map((l) => {
-      let descricao: string;
-      if (l.futuro) {
-        descricao = "Dia futuro — sem lançamento de pagamento";
-      } else if (l.usouDiaria) {
-        descricao = `Diária mínima garantida (${currencyBRL(l.diaria)}) — comissão de ${pct}% sobre ${baseLabel} manual (${currencyBRL(l.base)}) resultou em ${currencyBRL(l.comissao)}, valor inferior à diária`;
-      } else if (l.considerado > 0) {
-        descricao = `Comissão de ${pct}% sobre ${baseLabel} manual (${currencyBRL(l.base)}) = ${currencyBRL(l.comissao)} — superior à diária mínima de ${currencyBRL(l.diaria)}`;
-      } else {
-        descricao = "Sem valor lançado e sem diária mínima configurada";
-      }
-      return {
-        dia: l.dia,
-        faturamento: l.base,
-        diaria: l.diaria,
-        comissao: l.comissao,
-        considerado: l.considerado,
-        acumulado: l.acumulado,
-        descricao,
-      };
-    });
+    return buildPagamentosRows(linhasManual, pct, baseLabel, true);
   }, [linhasManual, selecionado]);
 
   /* ---------- Exportação ---------- */
   function resumoExport(isManual: boolean): PagamentoResumo {
     const res = isManual ? resumoManual : resumoAuto;
-    const totRec = isManual ? totalRecebidoManual : totalRecebidoAuto;
+    const pct = Number(selecionado?.percentual || 0);
+    const baseLabel = selecionado?.base_calculo === "lucro" ? "Lucro" : "Faturamento";
     return {
       funcionario: selecionado?.nome ?? "—",
       cargo: selecionado?.cargo ?? "",
-      periodo: `${meses[mes - 1]}/${ano}${isManual ? " (Lançamento Manual)" : ""}`,
+      dataAdmissao: selecionado?.data_admissao ?? null,
+      baseCalculoLabel: `${pct}% s/ ${baseLabel}${isManual ? " (Manual)" : ""}`,
+      periodo: `${meses[mes - 1]}/${ano}`,
+      diasNoMes: res?.totalDiasMes ?? diasNoMes(ano, mes),
+      diasDecorridos: res?.decorridos ?? 0,
       salarioFixo: res?.fixo ?? 0,
+      salarioFixoProporcional: res?.fixoProporcional ?? 0,
+      somaComissoes: res?.totalComissoes ?? 0,
       mediaComissaoDia: res?.mediaComissaoDia ?? 0,
-      totalRecebido: totRec,
-      totalPrevisto: res?.totalPrevisto ?? 0,
+      totalRecebido: res?.totalRecebido ?? 0,
+      salarioFixoMaisComissoes: res?.salarioFixoMaisComissoes ?? 0,
     };
   }
 
@@ -419,7 +387,8 @@ function FaturamentoPage() {
       else if (tipo === "txt") exportTXT(rows, res);
       else if (tipo === "png") exportPNG(rows, res);
       else await exportDOCX(rows, res);
-      toast.success(`Planilha ${isManual ? "manual" : "automática"} exportada (${tipo.toUpperCase()}).`);
+      const nomeDoc = tipo === "pdf" || tipo === "png" ? "Contracheque" : `Planilha ${isManual ? "manual" : "automática"}`;
+      toast.success(`${nomeDoc} exportado (${tipo.toUpperCase()}).`);
     } catch (e: any) {
       toast.error(e?.message ?? "Falha ao exportar.");
     }
@@ -529,7 +498,7 @@ function FaturamentoPage() {
               <Users className="h-5 w-5 text-primary" /> Pagamento de Funcionários
             </h1>
             <p className="text-xs text-muted-foreground">
-              Cadastro de funcionários e apuração de pagamentos com comissões, diárias e projeções.
+              Cadastro de funcionários e apuração de pagamentos com salário fixo e comissões.
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -650,11 +619,11 @@ function FaturamentoPage() {
                     <Button size="sm" variant="outline" disabled={!selecionado}><FileDown className="h-4 w-4 mr-1" /> Exportar</Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => exportar("pdf", false)}><FileText className="h-4 w-4 mr-2" /> PDF</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => exportar("pdf", false)}><FileText className="h-4 w-4 mr-2" /> PDF (Contracheque)</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => exportar("xlsx", false)}><FileSpreadsheet className="h-4 w-4 mr-2" /> Excel (.xlsx)</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => exportar("txt", false)}><FileDown className="h-4 w-4 mr-2" /> TXT</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => exportar("docx", false)}><FileType className="h-4 w-4 mr-2" /> Word (.docx)</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => exportar("png", false)}><FileImage className="h-4 w-4 mr-2" /> PNG</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => exportar("png", false)}><FileImage className="h-4 w-4 mr-2" /> PNG (Contracheque)</DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
@@ -666,61 +635,55 @@ function FaturamentoPage() {
               </div>
             ) : (
               <>
-                <div className="grid gap-2 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-7 mb-3">
-                  <StatCard size="sm" label="Salário fixo" value={currencyBRL(resumoAuto!.fixo)} icon={Wallet} tone="purple" />
-                  <StatCard size="sm" label="Autosoma Comissões" value={currencyBRL(resumoAuto!.totalComissoes)} icon={TrendingUp} tone="green" sub={`${linhasAuto.filter(l => !l.futuro).length} dia(s) calculados`} />
-                  <StatCard size="sm" label="Diárias mínimas" value={currencyBRL(resumoAuto!.diarias)} icon={CalendarDays} tone="orange" sub={`${resumoAuto!.diariasAplicadas} dia(s) aplicadas`} />
-                  <StatCard size="sm" label="Acumulado variável" value={currencyBRL(resumoAuto!.acumulado)} icon={Calculator} tone="blue" sub="Total considerado" />
-                  <StatCard size="sm" label="Média Comissão / Dia" value={currencyBRL(resumoAuto!.mediaComissaoDia)} icon={TrendingUp} tone="yellow" sub={`Média (${resumoAuto!.decorridos}d)`} />
-                  <StatCard size="sm" label="Total recebido" value={currencyBRL(totalRecebidoAuto)} icon={Wallet} tone="green" sub="Fixo prop. + Variável" />
-                  <StatCard size="sm" label="Total previsto (mês)" value={currencyBRL(resumoAuto!.totalPrevisto)} icon={Calculator} tone="blue" sub={`Média × ${resumoAuto!.total}d + fixo`} />
-                </div>
+                <FolhaResumoCards
+                  resumo={resumoAuto!}
+                  baseLabel={selecionado.base_calculo === "lucro" ? "Lucro" : "Faturamento"}
+                />
 
                 <div className="max-h-[420px] overflow-auto rounded-md border">
                   <Table className={COMPACT_TABLE_CLASS}>
                     <TableHeader className="sticky top-0 bg-card z-10">
                       <TableRow>
-                        <TableHead>Dia</TableHead>
-                        <TableHead className="text-right">Faturamento bruto</TableHead>
-                        <TableHead className="text-right">Diária mín.</TableHead>
-                        <TableHead className="text-right">Comissão do dia</TableHead>
-                        <TableHead className="text-right">Considerado</TableHead>
-                        <TableHead className="text-right">Saldo acumulado</TableHead>
-                        <TableHead>Descrição</TableHead>
+                        <TableHead className="w-14">Dia</TableHead>
+                        <TableHead className="text-right">
+                          {selecionado.base_calculo === "lucro" ? "Lucro do dia" : "Faturamento bruto"}
+                        </TableHead>
+                        <TableHead className="text-right">
+                          Comissão ({Number(selecionado.percentual)}%)
+                        </TableHead>
+                        <TableHead>Resumo</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {pagamentosAuto.map((p, i) => (
-                        <TableRow key={p.dia} className={linhasAuto[i]?.futuro ? "opacity-50" : ""}>
-                          <TableCell className="font-medium">{String(p.dia).padStart(2, "0")}</TableCell>
-                          <TableCell className="text-right">{currencyBRL(p.faturamento)}</TableCell>
-                          <TableCell className="text-right">{currencyBRL(p.diaria)}</TableCell>
-                          <TableCell className="text-right font-medium text-emerald-400">{currencyBRL(p.comissao)}</TableCell>
-                          <TableCell className="text-right font-semibold text-emerald-400">{currencyBRL(p.considerado)}</TableCell>
-                          <TableCell className="text-right font-medium">{currencyBRL(p.acumulado)}</TableCell>
+                      {pagamentosAuto.map((p) => (
+                        <TableRow key={p.dia} className={p.futuro ? "opacity-50" : ""}>
+                          <TableCell className="font-medium tabular-nums">{String(p.dia).padStart(2, "0")}</TableCell>
+                          <TableCell className="text-right tabular-nums">{currencyBRL(p.faturamento)}</TableCell>
+                          <TableCell className="text-right font-semibold text-emerald-400 tabular-nums">{currencyBRL(p.comissao)}</TableCell>
                           <TableCell className="text-xs text-muted-foreground">{p.descricao}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
                     <TableFooter className="bg-muted/80 font-semibold sticky bottom-0 z-10 border-t-2 border-primary/30">
                       <TableRow>
-                        <TableCell className="font-bold text-xs uppercase">Totais / Autosoma</TableCell>
-                        <TableCell className="text-right font-bold text-xs">{currencyBRL(resumoAuto!.fatMes)}</TableCell>
-                        <TableCell className="text-right font-bold text-xs">{currencyBRL(resumoAuto!.totalDiariaMinima)}</TableCell>
-                        <TableCell className="text-right font-bold text-xs text-emerald-400">{currencyBRL(resumoAuto!.totalComissoes)}</TableCell>
-                        <TableCell className="text-right font-bold text-xs text-emerald-400">{currencyBRL(resumoAuto!.acumulado)}</TableCell>
-                        <TableCell className="text-right font-bold text-xs text-primary">{currencyBRL(resumoAuto!.acumulado)}</TableCell>
-                        <TableCell className="text-xs text-muted-foreground">Autosoma das comissões do período: <strong className="text-foreground">{currencyBRL(resumoAuto!.totalComissoes)}</strong></TableCell>
+                        <TableCell className="font-bold text-xs uppercase whitespace-nowrap">
+                          Totais ({resumoAuto!.decorridos}/{resumoAuto!.totalDiasMes}d)
+                        </TableCell>
+                        <TableCell className="text-right font-bold text-xs tabular-nums">{currencyBRL(resumoAuto!.baseMes)}</TableCell>
+                        <TableCell className="text-right font-bold text-xs text-emerald-400 tabular-nums">{currencyBRL(resumoAuto!.totalComissoes)}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          Média diária: <strong className="text-foreground">{currencyBRL(resumoAuto!.mediaComissaoDia)}</strong>
+                        </TableCell>
                       </TableRow>
                     </TableFooter>
                   </Table>
                 </div>
                 <div className="text-xs text-muted-foreground mt-2">
-                  Salário fixo do mês: <strong>{currencyBRL(resumoAuto!.fixo)}</strong> · Autosoma de comissões:{" "}
-                  <strong className="text-foreground text-emerald-400">{currencyBRL(resumoAuto!.totalComissoes)}</strong> · Média de comissão do dia:{" "}
-                  <strong className="text-foreground">{currencyBRL(resumoAuto!.mediaComissaoDia)}</strong> · Total recebido até o momento:{" "}
-                  <strong className="text-foreground">{currencyBRL(totalRecebidoAuto)}</strong> · Total previsto para o mês:{" "}
-                  <strong className="text-foreground">{currencyBRL(resumoAuto!.totalPrevisto)}</strong> · Relatórios emitidos como{" "}
+                  Salário fixo ({resumoAuto!.totalDiasMes}d): <strong>{currencyBRL(resumoAuto!.fixo)}</strong> · Comissões ({resumoAuto!.decorridos}d):{" "}
+                  <strong className="text-emerald-400">{currencyBRL(resumoAuto!.totalComissoes)}</strong> · Média/dia:{" "}
+                  <strong className="text-foreground">{currencyBRL(resumoAuto!.mediaComissaoDia)}</strong> · Total recebido até o dia:{" "}
+                  <strong className="text-foreground">{currencyBRL(resumoAuto!.totalRecebido)}</strong> · Fixo + Comissões:{" "}
+                  <strong className="text-foreground">{currencyBRL(resumoAuto!.salarioFixoMaisComissoes)}</strong> · Relatórios emitidos como{" "}
                   <strong>RODOLFO TV — {APP_NAME}</strong>
                 </div>
               </>
@@ -770,11 +733,11 @@ function FaturamentoPage() {
                     <Button size="sm" variant="outline" disabled={!selecionado}><FileDown className="h-4 w-4 mr-1" /> Exportar</Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => exportar("pdf", true)}><FileText className="h-4 w-4 mr-2" /> PDF (Manual)</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => exportar("pdf", true)}><FileText className="h-4 w-4 mr-2" /> PDF (Contracheque Manual)</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => exportar("xlsx", true)}><FileSpreadsheet className="h-4 w-4 mr-2" /> Excel (.xlsx)</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => exportar("txt", true)}><FileDown className="h-4 w-4 mr-2" /> TXT</DropdownMenuItem>
                     <DropdownMenuItem onClick={() => exportar("docx", true)}><FileType className="h-4 w-4 mr-2" /> Word (.docx)</DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => exportar("png", true)}><FileImage className="h-4 w-4 mr-2" /> PNG</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => exportar("png", true)}><FileImage className="h-4 w-4 mr-2" /> PNG (Contracheque Manual)</DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               </div>
@@ -808,15 +771,10 @@ function FaturamentoPage() {
               </div>
             ) : (
               <>
-                <div className="grid gap-2 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-7 mb-3">
-                  <StatCard size="sm" label="Salário fixo" value={currencyBRL(resumoManual!.fixo)} icon={Wallet} tone="purple" />
-                  <StatCard size="sm" label="Autosoma Comissões" value={currencyBRL(resumoManual!.totalComissoes)} icon={TrendingUp} tone="green" sub={`${linhasManual.filter(l => !l.futuro).length} dia(s) calculados`} />
-                  <StatCard size="sm" label="Diárias mínimas" value={currencyBRL(resumoManual!.diarias)} icon={CalendarDays} tone="orange" sub={`${resumoManual!.diariasAplicadas} dia(s)`} />
-                  <StatCard size="sm" label="Acumulado variável" value={currencyBRL(resumoManual!.acumulado)} icon={Calculator} tone="blue" sub="Total considerado" />
-                  <StatCard size="sm" label="Média Comissão / Dia" value={currencyBRL(resumoManual!.mediaComissaoDia)} icon={TrendingUp} tone="yellow" sub={`Média (${resumoManual!.decorridos}d)`} />
-                  <StatCard size="sm" label="Total recebido" value={currencyBRL(totalRecebidoManual)} icon={Wallet} tone="green" sub="Fixo prop. + Variável" />
-                  <StatCard size="sm" label="Total previsto (mês)" value={currencyBRL(resumoManual!.totalPrevisto)} icon={Calculator} tone="blue" sub={`Média × ${resumoManual!.total}d + fixo`} />
-                </div>
+                <FolhaResumoCards
+                  resumo={resumoManual!}
+                  baseLabel={selecionado.base_calculo === "lucro" ? "Lucro" : "Faturamento"}
+                />
 
                 <div className="max-h-[460px] overflow-auto rounded-md border">
                   <Table className={COMPACT_TABLE_CLASS}>
@@ -824,15 +782,12 @@ function FaturamentoPage() {
                       <TableRow>
                         <TableHead className="w-14">Dia</TableHead>
                         <TableHead className="text-right w-44">Valor Manual do Dia (R$)</TableHead>
-                        <TableHead className="text-right">Diária mín.</TableHead>
                         <TableHead className="text-right">Comissão do dia ({Number(selecionado.percentual)}%)</TableHead>
-                        <TableHead className="text-right">Considerado</TableHead>
-                        <TableHead className="text-right">Saldo acumulado</TableHead>
-                        <TableHead>Descrição do Cálculo</TableHead>
+                        <TableHead>Resumo</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {pagamentosManual.map((p, i) => {
+                      {pagamentosManual.map((p) => {
                         const k = getManualKey(p.dia);
                         const valAtual = manualMap[k] !== undefined ? manualMap[k] : getManualValor(p.dia);
                         const displayVal = draftInputs[k] !== undefined
@@ -840,7 +795,7 @@ function FaturamentoPage() {
                           : (valAtual > 0 ? String(valAtual) : (manualMap[k] === 0 ? "0" : ""));
 
                         return (
-                          <TableRow key={p.dia} className={linhasManual[i]?.futuro ? "opacity-60" : ""}>
+                          <TableRow key={p.dia} className={p.futuro ? "opacity-60" : ""}>
                             <TableCell className="font-medium text-xs">
                               <span className="inline-flex items-center justify-center w-6 h-6 rounded bg-muted/60 font-mono">
                                 {String(p.dia).padStart(2, "0")}
@@ -878,10 +833,7 @@ function FaturamentoPage() {
                                 />
                               </div>
                             </TableCell>
-                            <TableCell className="text-right text-xs">{currencyBRL(p.diaria)}</TableCell>
-                            <TableCell className="text-right text-xs font-medium text-emerald-400">{currencyBRL(p.comissao)}</TableCell>
-                            <TableCell className="text-right text-xs font-semibold text-emerald-400">{currencyBRL(p.considerado)}</TableCell>
-                            <TableCell className="text-right text-xs font-medium">{currencyBRL(p.acumulado)}</TableCell>
+                            <TableCell className="text-right text-xs font-semibold text-emerald-400 tabular-nums">{currencyBRL(p.comissao)}</TableCell>
                             <TableCell className="text-xs text-muted-foreground">{p.descricao}</TableCell>
                           </TableRow>
                         );
@@ -889,23 +841,24 @@ function FaturamentoPage() {
                     </TableBody>
                     <TableFooter className="bg-muted/80 font-semibold sticky bottom-0 z-10 border-t-2 border-primary/30">
                       <TableRow>
-                        <TableCell className="font-bold text-xs uppercase">Totais / Autosoma</TableCell>
-                        <TableCell className="text-right font-bold text-xs">{currencyBRL(resumoManual!.fatMes)}</TableCell>
-                        <TableCell className="text-right font-bold text-xs">{currencyBRL(resumoManual!.totalDiariaMinima)}</TableCell>
-                        <TableCell className="text-right font-bold text-xs text-emerald-400">{currencyBRL(resumoManual!.totalComissoes)}</TableCell>
-                        <TableCell className="text-right font-bold text-xs text-emerald-400">{currencyBRL(resumoManual!.acumulado)}</TableCell>
-                        <TableCell className="text-right font-bold text-xs text-primary">{currencyBRL(resumoManual!.acumulado)}</TableCell>
-                        <TableCell className="text-xs text-muted-foreground">Autosoma das comissões manuais: <strong className="text-foreground">{currencyBRL(resumoManual!.totalComissoes)}</strong></TableCell>
+                        <TableCell className="font-bold text-xs uppercase whitespace-nowrap">
+                          Totais ({resumoManual!.decorridos}/{resumoManual!.totalDiasMes}d)
+                        </TableCell>
+                        <TableCell className="text-right font-bold text-xs tabular-nums">{currencyBRL(resumoManual!.baseMes)}</TableCell>
+                        <TableCell className="text-right font-bold text-xs text-emerald-400 tabular-nums">{currencyBRL(resumoManual!.totalComissoes)}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          Média diária: <strong className="text-foreground">{currencyBRL(resumoManual!.mediaComissaoDia)}</strong>
+                        </TableCell>
                       </TableRow>
                     </TableFooter>
                   </Table>
                 </div>
                 <div className="text-xs text-muted-foreground mt-2">
-                  Salário fixo do mês: <strong>{currencyBRL(resumoManual!.fixo)}</strong> · Autosoma de comissões:{" "}
-                  <strong className="text-foreground text-emerald-400">{currencyBRL(resumoManual!.totalComissoes)}</strong> · Média de comissão do dia:{" "}
-                  <strong className="text-foreground">{currencyBRL(resumoManual!.mediaComissaoDia)}</strong> · Total recebido até o momento:{" "}
-                  <strong className="text-foreground">{currencyBRL(totalRecebidoManual)}</strong> · Total previsto para o mês:{" "}
-                  <strong className="text-foreground">{currencyBRL(resumoManual!.totalPrevisto)}</strong> · Modo Manual ativo · Lançamentos salvos automaticamente
+                  Salário fixo ({resumoManual!.totalDiasMes}d): <strong>{currencyBRL(resumoManual!.fixo)}</strong> · Comissões ({resumoManual!.decorridos}d):{" "}
+                  <strong className="text-emerald-400">{currencyBRL(resumoManual!.totalComissoes)}</strong> · Média/dia:{" "}
+                  <strong className="text-foreground">{currencyBRL(resumoManual!.mediaComissaoDia)}</strong> · Total recebido até o dia:{" "}
+                  <strong className="text-foreground">{currencyBRL(resumoManual!.totalRecebido)}</strong> · Fixo + Comissões:{" "}
+                  <strong className="text-foreground">{currencyBRL(resumoManual!.salarioFixoMaisComissoes)}</strong> · Modo Manual ativo · Lançamentos salvos automaticamente
                 </div>
               </>
             )}

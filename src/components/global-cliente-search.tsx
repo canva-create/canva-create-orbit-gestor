@@ -32,6 +32,7 @@ import { navigateToClienteDestino } from "@/components/universal-cliente-search-
 import {
   ClienteSearchResultRow,
   ClienteValidadeBanner,
+  SEARCH_ROW_HOVER_CLASS,
   copiarCampoCliente,
   copiarComprovanteCliente,
   useViewportBalloonLayout,
@@ -357,11 +358,6 @@ export function GlobalClienteSearch() {
                         destino={dest}
                         allClientes={allClientes}
                         navigateLabel="Ir para aba"
-                        onOpenDetails={() => {
-                          setSelected(c);
-                          setOpen(false);
-                          setQ("");
-                        }}
                         onNavigate={() => irParaCliente(c)}
                       />
                     );
@@ -381,7 +377,7 @@ export function GlobalClienteSearch() {
                         setOpen(false);
                         setQ("");
                       }}
-                      className="w-full text-left p-3 sm:px-4 sm:py-2.5 hover:bg-accent/80 transition-colors flex items-center justify-between gap-3"
+                      className={`w-full text-left p-2.5 sm:px-4 sm:py-2.5 flex items-center justify-between gap-3 ${SEARCH_ROW_HOVER_CLASS}`}
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
@@ -413,7 +409,7 @@ export function GlobalClienteSearch() {
                         setOpen(false);
                         setQ("");
                       }}
-                      className="w-full text-left p-3 sm:px-4 sm:py-2.5 hover:bg-accent/80 transition-colors flex items-center justify-between gap-3"
+                      className={`w-full text-left p-2.5 sm:px-4 sm:py-2.5 flex items-center justify-between gap-3 ${SEARCH_ROW_HOVER_CLASS}`}
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">

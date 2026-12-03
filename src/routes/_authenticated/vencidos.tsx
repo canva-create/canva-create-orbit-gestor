@@ -608,7 +608,7 @@ function VencidosPage() {
   }
 
   const tabConfig: Record<SubTab, { title: string; sub: string; icon: any; tone: string; badgeClass: string; badgeText: string; headerBg: string }> = {
-    vencidos: { title: "Vencidos", sub: "Todos os clientes com pagamentos vencidos, em ordem de dias de atraso", icon: AlertTriangle, tone: "text-red-400", badgeClass: "bg-red-500/20 text-red-400 border border-red-500/40", badgeText: "VENCIDO", headerBg: "bg-red-500/10" },
+    vencidos: { title: "Vencidos", sub: "Todos os clientes com pagamentos vencidos, em ordem de dias de atraso", icon: AlertTriangle, tone: "text-red-400", badgeClass: "bg-red-600 text-white border border-red-500 shadow-xs font-extrabold", badgeText: "VENCIDO", headerBg: "bg-red-500/10" },
     excluidos: { title: "Excluídos", sub: "Clientes removidos manualmente — lixeira de segurança", icon: Trash2, tone: "text-orange-400", badgeClass: "bg-orange-500/20 text-orange-400 border border-orange-500/40", badgeText: "EXCLUÍDO", headerBg: "bg-orange-500/10" },
   };
   const cfg = tabConfig[tab] || tabConfig.vencidos;

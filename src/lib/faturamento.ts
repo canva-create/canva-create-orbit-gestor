@@ -258,9 +258,10 @@ export function apurarMes(
   porDia: Record<string, DayAgg>,
   ano: number,
   mes: number,
+  hojeRef: Date = new Date(),
 ): LinhaApuracao[] {
   const total = diasNoMes(ano, mes);
-  const hoje = localISODate(new Date());
+  const hoje = localISODate(hojeRef);
   const linhas: LinhaApuracao[] = [];
   let acumulado = 0;
   for (let dia = 1; dia <= total; dia++) {
@@ -270,7 +271,7 @@ export function apurarMes(
     const comissao = Math.max(0, (base * Number(f.percentual || 0)) / 100);
     const diaria = Number(f.diaria_minima || 0);
     const futuro = data > hoje;
-    const considerado = futuro ? 0 : Math.max(comissao, diaria);
+    const considerado = futuro ? 0 : comissao;
     acumulado += considerado;
     linhas.push({
       dia,
@@ -282,9 +283,74 @@ export function apurarMes(
       diaria,
       considerado,
       acumulado,
-      usouDiaria: !futuro && diaria > comissao,
+      usouDiaria: false,
       futuro,
     });
   }
   return linhas;
+}
+
+export type ResumoFolha = {
+  totalDiasMes: number;
+  decorridos: number;
+  fixo: number;
+  fixoDiario: number;
+  fixoProporcional: number;
+  fatMes: number;
+  lucroMes: number;
+  baseMes: number;
+  totalComissoes: number;
+  mediaComissaoDia: number;
+  totalRecebido: number;
+  salarioFixoMaisComissoes: number;
+};
+
+/** Calcula os totais da folha respeitando meses de 28, 29, 30 ou 31 dias. */
+export function calcularResumoFolha(
+  f: Funcionario,
+  linhas: LinhaApuracao[],
+  ano: number,
+  mes: number,
+  hojeRef: Date = new Date(),
+): ResumoFolha {
+  const totalDiasMes = diasNoMes(ano, mes);
+  const hojeISO = localISODate(hojeRef);
+  const ym = `${ano}-${String(mes).padStart(2, "0")}`;
+  const currentYM = hojeISO.slice(0, 7);
+
+  const decorridos =
+    ym < currentYM
+      ? totalDiasMes
+      : ym === currentYM
+      ? Math.min(totalDiasMes, Number(hojeISO.slice(8, 10)))
+      : 0;
+
+  const linhasApuradas = linhas.slice(0, decorridos);
+  const fixo = Number(f.salario_fixo || 0);
+  const fixoDiario = totalDiasMes > 0 ? fixo / totalDiasMes : 0;
+  const fixoProporcional = fixoDiario * decorridos;
+
+  const fatMes = linhasApuradas.reduce((s, l) => s + l.faturamento, 0);
+  const lucroMes = linhasApuradas.reduce((s, l) => s + l.lucro, 0);
+  const baseMes = linhasApuradas.reduce((s, l) => s + l.base, 0);
+  const totalComissoes = linhasApuradas.reduce((s, l) => s + l.comissao, 0);
+  const mediaComissaoDia = decorridos > 0 ? totalComissoes / decorridos : 0;
+
+  const totalRecebido = fixoProporcional + totalComissoes;
+  const salarioFixoMaisComissoes = fixo + totalComissoes;
+
+  return {
+    totalDiasMes,
+    decorridos,
+    fixo,
+    fixoDiario,
+    fixoProporcional,
+    fatMes,
+    lucroMes,
+    baseMes,
+    totalComissoes,
+    mediaComissaoDia,
+    totalRecebido,
+    salarioFixoMaisComissoes,
+  };
 }
