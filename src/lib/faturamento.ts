@@ -1,5 +1,4 @@
 import { supabase } from "@/integrations/supabase/client";
-import { currencyBRL } from "@/lib/iptv";
 
 export type Funcionario = {
   id: string;
@@ -248,9 +247,7 @@ export type LinhaApuracao = {
   base: number;
   comissao: number;
   diaria: number;
-  fixoDia: number;
   considerado: number;
-  totalDia: number;
   acumulado: number;
   usouDiaria: boolean;
   futuro: boolean;
@@ -265,23 +262,17 @@ export function apurarMes(
 ): LinhaApuracao[] {
   const total = diasNoMes(ano, mes);
   const hoje = localISODate(hojeRef);
-  const fixoMensal = Number(f.salario_fixo || 0);
-  const fixoDiario = total > 0 ? fixoMensal / total : 0;
-  const diaria = Number(f.diaria_minima || 0);
   const linhas: LinhaApuracao[] = [];
   let acumulado = 0;
-
   for (let dia = 1; dia <= total; dia++) {
     const data = `${ano}-${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
     const agg = porDia[data] ?? { faturamento: 0, lucro: 0 };
     const base = f.base_calculo === "lucro" ? agg.lucro : agg.faturamento;
     const comissao = Math.max(0, (base * Number(f.percentual || 0)) / 100);
+    const diaria = Number(f.diaria_minima || 0);
     const futuro = data > hoje;
-    const usouDiaria = !futuro && diaria > 0 && comissao < diaria;
-    const considerado = futuro ? 0 : diaria > 0 ? Math.max(comissao, diaria) : comissao;
-    const fixoDia = futuro ? 0 : fixoDiario;
-    const totalDia = futuro ? 0 : considerado + fixoDia;
-    acumulado += totalDia;
+    const considerado = futuro ? 0 : comissao;
+    acumulado += considerado;
     linhas.push({
       dia,
       data,
@@ -290,11 +281,9 @@ export function apurarMes(
       base,
       comissao,
       diaria,
-      fixoDia,
       considerado,
-      totalDia,
       acumulado,
-      usouDiaria,
+      usouDiaria: false,
       futuro,
     });
   }
@@ -307,20 +296,16 @@ export type ResumoFolha = {
   fixo: number;
   fixoDiario: number;
   fixoProporcional: number;
-  diariaMinima: number;
-  diasComMinimo: number;
   fatMes: number;
   lucroMes: number;
   baseMes: number;
   totalComissoes: number;
-  totalVariavel: number;
   mediaComissaoDia: number;
-  mediaVariavelDia: number;
   totalRecebido: number;
   salarioFixoMaisComissoes: number;
 };
 
-/** Calcula os totais da folha respeitando meses de 28, 29, 30 ou 31 dias e o mínimo diário. */
+/** Calcula os totais da folha respeitando meses de 28, 29, 30 ou 31 dias. */
 export function calcularResumoFolha(
   f: Funcionario,
   linhas: LinhaApuracao[],
@@ -344,19 +329,15 @@ export function calcularResumoFolha(
   const fixo = Number(f.salario_fixo || 0);
   const fixoDiario = totalDiasMes > 0 ? fixo / totalDiasMes : 0;
   const fixoProporcional = fixoDiario * decorridos;
-  const diariaMinima = Number(f.diaria_minima || 0);
 
   const fatMes = linhasApuradas.reduce((s, l) => s + l.faturamento, 0);
   const lucroMes = linhasApuradas.reduce((s, l) => s + l.lucro, 0);
   const baseMes = linhasApuradas.reduce((s, l) => s + l.base, 0);
   const totalComissoes = linhasApuradas.reduce((s, l) => s + l.comissao, 0);
-  const totalVariavel = linhasApuradas.reduce((s, l) => s + l.considerado, 0);
-  const diasComMinimo = linhasApuradas.filter((l) => l.usouDiaria).length;
   const mediaComissaoDia = decorridos > 0 ? totalComissoes / decorridos : 0;
-  const mediaVariavelDia = decorridos > 0 ? totalVariavel / decorridos : 0;
 
-  const totalRecebido = fixoProporcional + totalVariavel;
-  const salarioFixoMaisComissoes = fixo + totalVariavel;
+  const totalRecebido = fixoProporcional + totalComissoes;
+  const salarioFixoMaisComissoes = fixo + totalComissoes;
 
   return {
     totalDiasMes,
@@ -364,39 +345,12 @@ export function calcularResumoFolha(
     fixo,
     fixoDiario,
     fixoProporcional,
-    diariaMinima,
-    diasComMinimo,
     fatMes,
     lucroMes,
     baseMes,
     totalComissoes,
-    totalVariavel,
     mediaComissaoDia,
-    mediaVariavelDia,
     totalRecebido,
     salarioFixoMaisComissoes,
   };
-}
-
-export function descreverDiaPagamento(
-  l: LinhaApuracao,
-  f: Funcionario,
-  totalDiasMes: number,
-  isManual = false,
-): string {
-  if (l.futuro) {
-    return "Dia futuro — aguardando apuração";
-  }
-
-  const pct = Number(f.percentual || 0);
-  const fixo = Number(f.salario_fixo || 0);
-  const baseTipo = f.base_calculo === "lucro" ? "lucro" : "faturamento";
-  const baseLabel = isManual ? `${baseTipo} manual` : baseTipo;
-  const propLabel = `${currencyBRL(l.fixoDia)} (fixo ${currencyBRL(fixo)} ÷ ${totalDiasMes}d)`;
-
-  if (l.usouDiaria) {
-    return `${pct}% s/ ${baseLabel} (${currencyBRL(l.base)}) = ${currencyBRL(l.comissao)} (< mínimo de ${currencyBRL(l.diaria)}). Recebeu ${currencyBRL(l.considerado)} no dia + ${propLabel} = Total do dia: ${currencyBRL(l.totalDia)} — faturamento insuficiente para superar a meta de ${currencyBRL(l.diaria)}.`;
-  }
-
-  return `${pct}% s/ ${baseLabel} (${currencyBRL(l.base)}): comissão de ${currencyBRL(l.comissao)} + ${propLabel} = Total do dia: ${currencyBRL(l.totalDia)}.`;
 }
