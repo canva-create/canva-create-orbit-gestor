@@ -9,8 +9,13 @@ export type PagamentoRow = {
   dia: number;
   faturamento: number;
   comissao: number;
-  descricao: string;
+  diaria: number;
+  considerado: number;
+  fixoDia: number;
+  totalDia: number;
+  usouDiaria?: boolean;
   futuro?: boolean;
+  descricao: string;
 };
 
 export type PagamentoResumo = {
@@ -22,20 +27,35 @@ export type PagamentoResumo = {
   diasNoMes: number;
   diasDecorridos: number;
   salarioFixo: number;
+  salarioFixoDiario: number;
   salarioFixoProporcional: number;
-  somaComissoes: number;
-  mediaComissaoDia: number;
+  diariaMinima: number;
+  diasComMinimo: number;
+  somaComissoesBrutas: number;
+  somaVariavelApurada: number;
+  mediaVariavelDia: number;
   totalRecebido: number;
   salarioFixoMaisComissoes: number;
 };
 
-const COLS = ["Dia", "Base do dia", "Comissão", "Resumo"];
+const COLS = [
+  "Dia",
+  "Base (R$)",
+  "Comissão (%)",
+  "Variável Recebida",
+  "Fixo / Dia",
+  "Total do Dia",
+  "Resumo Detalhado",
+];
 
 function rowValues(r: PagamentoRow) {
   return [
     String(r.dia).padStart(2, "0"),
     currencyBRL(r.faturamento),
     currencyBRL(r.comissao),
+    currencyBRL(r.considerado),
+    currencyBRL(r.fixoDia),
+    currencyBRL(r.totalDia),
     r.descricao,
   ];
 }
@@ -45,11 +65,13 @@ function resumoLines(res: PagamentoResumo) {
     `Funcionário: ${res.funcionario}${res.cargo ? ` (${res.cargo})` : ""}`,
     `Competência: ${res.periodo} (${res.diasDecorridos} de ${res.diasNoMes} dias)`,
     ...(res.baseCalculoLabel ? [`Regime / Base: ${res.baseCalculoLabel}`] : []),
-    `Salário fixo (${res.diasNoMes} dias): ${currencyBRL(res.salarioFixo)} | Proporcional (${res.diasDecorridos}d): ${currencyBRL(res.salarioFixoProporcional)}`,
-    `Soma das comissões (${res.diasDecorridos}d): ${currencyBRL(res.somaComissoes)}`,
-    `Média de comissões por dia: ${currencyBRL(res.mediaComissaoDia)}`,
-    `Total recebido até o dia (Fixo prop. + Comissões): ${currencyBRL(res.totalRecebido)}`,
-    `Salário fixo + Comissões até o momento: ${currencyBRL(res.salarioFixoMaisComissoes)}`,
+    `Salário fixo (${res.diasNoMes} dias): ${currencyBRL(res.salarioFixo)} | Fixo diário (÷ ${res.diasNoMes}d): ${currencyBRL(res.salarioFixoDiario)}`,
+    `Salário fixo proporcional (${res.diasDecorridos}/${res.diasNoMes}d): ${currencyBRL(res.salarioFixoProporcional)}`,
+    `Meta mínima diária: ${currencyBRL(res.diariaMinima)} (${res.diasComMinimo} dia(s) com complemento ao mínimo)`,
+    `Soma variável apurada (${res.diasDecorridos}d): ${currencyBRL(res.somaVariavelApurada)} (comissão % bruta: ${currencyBRL(res.somaComissoesBrutas)})`,
+    `Média variável por dia (${res.diasDecorridos}d): ${currencyBRL(res.mediaVariavelDia)}`,
+    `Total recebido até o dia (Fixo prop. + Variável): ${currencyBRL(res.totalRecebido)}`,
+    `Salário fixo integral + Variável até o momento: ${currencyBRL(res.salarioFixoMaisComissoes)}`,
   ];
 }
 
@@ -78,28 +100,77 @@ function fitText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number):
   return `${cut}…`;
 }
 
+function wrapTextLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+  const words = (text || "").split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [""];
+  const lines: string[] = [];
+  let line = "";
+  for (const w of words) {
+    const candidate = line ? `${line} ${w}` : w;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      line = candidate;
+    } else {
+      if (line) lines.push(line);
+      line = w;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+type ContrachequeRenderResult = {
+  canvas: HTMLCanvasElement;
+  logicalWidth: number;
+  logicalHeight: number;
+  scale: number;
+  breakPoints: number[];
+};
+
 /**
- * Renderiza o Contracheque / Demonstrativo de Pagamento no padrão visual Rodolfo TV
- * (equivalente ao Comprovante de Ativação), resumido para caber em 1 página A4/PNG.
+ * Renderiza o Contracheque / Demonstrativo Detalhado no padrão visual Rodolfo TV
+ * (equivalente ao Comprovante de Ativação), incluindo a discriminação diária completa
+ * e pontos seguros de quebra entre linhas para exportação limpa em PDF e PNG.
  */
-export function renderContrachequeCanvas(
+function renderContrachequeInternal(
   rows: PagamentoRow[],
   res: PagamentoResumo,
-): HTMLCanvasElement {
-  const width = 760;
+): ContrachequeRenderResult {
+  const width = 940;
   const padX = 28;
-  const cardW = width - padX * 2;
+  const cardW = width - padX * 2; // 884px
   const scale = 2;
 
-  const headerH = 172;
+  const headerH = 168;
   const badgeH = 34;
   const identBoxH = 68;
-  const resumoBoxH = 202;
-  const half = Math.ceil(rows.length / 2);
-  const rowH = 21;
-  const diarioHeaderH = 26;
-  const diarioFooterH = 28;
-  const diarioBoxH = diarioHeaderH + half * rowH + diarioFooterH + 8;
+  const resumoBoxH = 252;
+  const diarioHeaderH = 28;
+  const diarioFooterH = 34;
+
+  // Larguras das colunas da tabela detalhada dentro de 884px
+  const colW = {
+    dia: 36,
+    base: 80,
+    comissao: 74,
+    variavel: 82,
+    fixoDia: 74,
+    totalDia: 84,
+    resumo: cardW - (36 + 80 + 74 + 82 + 74 + 84) - 24, // ~430px para resumo detalhado
+  };
+
+  // Medidor temporário para calcular linhas quebradas e alturas exatas de cada dia
+  const measCanvas = document.createElement("canvas");
+  const measCtx = measCanvas.getContext("2d")!;
+  measCtx.font = "400 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+
+  const rowLayouts = rows.map((r) => {
+    const lines = wrapTextLines(measCtx, r.descricao, colW.resumo);
+    const h = Math.max(24, lines.length * 13 + 10);
+    return { row: r, lines, height: h };
+  });
+
+  const rowsTotalH = rowLayouts.reduce((s, x) => s + x.height, 0);
+  const diarioBoxH = diarioHeaderH + rowsTotalH + diarioFooterH;
   const footerH = 104;
 
   const totalHeight =
@@ -124,7 +195,7 @@ export function renderContrachequeCanvas(
   const ctx = canvas.getContext("2d")!;
   ctx.scale(scale, scale);
 
-  // Fundo geral claro
+  // Fundo claro
   ctx.fillStyle = "#f8fafc";
   ctx.fillRect(0, 0, width, totalHeight);
 
@@ -137,7 +208,7 @@ export function renderContrachequeCanvas(
   ctx.fillRect(0, 0, width, headerH);
 
   const centerX = width / 2;
-  drawRodolfoTVEmblem(ctx, centerX, 42, 0.85, "eagle");
+  drawRodolfoTVEmblem(ctx, centerX, 41, 0.84, "eagle");
 
   ctx.save();
   ctx.textAlign = "center";
@@ -146,23 +217,23 @@ export function renderContrachequeCanvas(
   ctx.fillStyle = "#ffffff";
   ctx.font = "900 22px -apple-system, BlinkMacSystemFont, 'Montserrat', 'Segoe UI', Roboto, sans-serif";
   ctx.letterSpacing = "4px";
-  ctx.fillText(APP_BRAND, centerX, 104);
+  ctx.fillText(APP_BRAND, centerX, 102);
   ctx.restore();
 
   ctx.textAlign = "center";
   ctx.fillStyle = "#38bdf8";
   ctx.font = "700 13.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
   ctx.letterSpacing = "1.2px";
-  ctx.fillText("CONTRACHEQUE • DEMONSTRATIVO DE PAGAMENTO", centerX, 127);
+  ctx.fillText("CONTRACHEQUE • DEMONSTRATIVO DETALHADO DE PAGAMENTO", centerX, 125);
   ctx.letterSpacing = "0px";
 
   ctx.fillStyle = "#cbd5e1";
   ctx.font = "500 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-  ctx.fillText(`${APP_SYSTEM} • ${APP_TAGLINE}`, centerX, 145);
+  ctx.fillText(`${APP_SYSTEM} • ${APP_TAGLINE}`, centerX, 143);
 
   ctx.fillStyle = "#94a3b8";
   ctx.font = "400 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-  ctx.fillText(`Emitido em ${formatDateTimeBR(new Date())}`, centerX, 161);
+  ctx.fillText(`Emitido em ${formatDateTimeBR(new Date())}`, centerX, 159);
 
   let curY = headerH + 12;
 
@@ -177,9 +248,9 @@ export function renderContrachequeCanvas(
 
   ctx.textAlign = "center";
   ctx.fillStyle = "#0369a1";
-  ctx.font = "700 12.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.font = "700 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
   ctx.fillText(
-    `Competência: ${res.periodo}   •   Mês de ${res.diasNoMes} dias   •   ${res.diasDecorridos} dia(s) apurados`,
+    `Competência: ${res.periodo}   •   Mês de ${res.diasNoMes} dias (${currencyBRL(res.salarioFixo)} ÷ ${res.diasNoMes}d = ${currencyBRL(res.salarioFixoDiario)}/dia)   •   ${res.diasDecorridos} dia(s) apurados`,
     centerX,
     curY + 21,
   );
@@ -247,31 +318,35 @@ export function renderContrachequeCanvas(
   );
   curY += identBoxH + 14;
 
-  // --- 4. RESUMO FINANCEIRO (CONTRACHEQUE) ---
-  drawSectionLabel("Resumo de Valores do Período");
+  // --- 4. RESUMO FINANCEIRO DISCRIMINADO ---
+  drawSectionLabel("Resumo Financeiro Discriminado");
   drawCardBox(resumoBoxH);
 
   const ledgerRows: { label: string; value: string; color?: string }[] = [
     {
-      label: `Salário Fixo (cadastro — mês de ${res.diasNoMes} dias)`,
+      label: `Salário Fixo Cadastrado (mês de ${res.diasNoMes} dias → ${currencyBRL(res.salarioFixoDiario)}/dia)`,
       value: currencyBRL(res.salarioFixo),
     },
     {
-      label: `Salário Fixo Proporcional (${res.diasDecorridos} de ${res.diasNoMes} dias)`,
+      label: `Salário Fixo Proporcional até o dia (${res.diasDecorridos} de ${res.diasNoMes} dias)`,
       value: currencyBRL(res.salarioFixoProporcional),
     },
     {
-      label: `Soma das Comissões (${res.diasDecorridos} dia(s) apurados)`,
-      value: currencyBRL(res.somaComissoes),
+      label: `Soma das Comissões Brutas (% apurado nos ${res.diasDecorridos} dias)`,
+      value: currencyBRL(res.somaComissoesBrutas),
+    },
+    {
+      label: `Variável Apurada com Meta Mínima de ${currencyBRL(res.diariaMinima)} (${res.diasComMinimo} dia(s) no mínimo)`,
+      value: currencyBRL(res.somaVariavelApurada),
       color: "#15803d",
     },
     {
-      label: `Média de Comissões por Dia (Total ÷ ${res.diasDecorridos}d)`,
-      value: currencyBRL(res.mediaComissaoDia),
+      label: `Média Variável por Dia (${currencyBRL(res.somaVariavelApurada)} ÷ ${res.diasDecorridos} dia(s))`,
+      value: currencyBRL(res.mediaVariavelDia),
     },
   ];
 
-  const ledgerH = 28;
+  const ledgerH = 32;
   ledgerRows.forEach((lr, idx) => {
     const ry = curY + 10 + idx * ledgerH;
     if (idx > 0) {
@@ -284,21 +359,20 @@ export function renderContrachequeCanvas(
     ctx.textAlign = "left";
     ctx.fillStyle = "#475569";
     ctx.font = "500 12px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-    ctx.fillText(lr.label, padX + 16, ry + 18);
+    ctx.fillText(lr.label, padX + 16, ry + 21);
 
     ctx.textAlign = "right";
     ctx.fillStyle = lr.color || "#0f172a";
     ctx.font = "700 12.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-    ctx.fillText(lr.value, padX + cardW - 16, ry + 18);
+    ctx.fillText(lr.value, padX + cardW - 16, ry + 21);
   });
 
-  // Dois cartões de total no final do resumo financeiro
   const boxesY = curY + 10 + ledgerRows.length * ledgerH + 12;
   const boxGap = 12;
   const halfBoxW = (cardW - 32 - boxGap) / 2;
-  const totalBoxH = 56;
+  const totalBoxH = 58;
 
-  // Caixa 1: Total Recebido (Fixo prop. + Comissões)
+  // Caixa 1: Total Recebido (Fixo prop. + Variável)
   ctx.fillStyle = "#eff6ff";
   ctx.strokeStyle = "#93c5fd";
   ctx.lineWidth = 1;
@@ -310,12 +384,12 @@ export function renderContrachequeCanvas(
   ctx.textAlign = "left";
   ctx.fillStyle = "#1d4ed8";
   ctx.font = "700 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-  ctx.fillText("TOTAL RECEBIDO ATÉ O DIA (FIXO PROP. + COMISSÕES)", padX + 26, boxesY + 17);
+  ctx.fillText("TOTAL RECEBIDO ATÉ O DIA (FIXO PROP. + VARIÁVEL)", padX + 26, boxesY + 18);
   ctx.fillStyle = "#1e3a8a";
-  ctx.font = "900 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-  ctx.fillText(currencyBRL(res.totalRecebido), padX + 26, boxesY + 42);
+  ctx.font = "900 18px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillText(currencyBRL(res.totalRecebido), padX + 26, boxesY + 44);
 
-  // Caixa 2: Salário Fixo Integral + Comissões
+  // Caixa 2: Salário Fixo + Variável
   const rightBoxX = padX + 16 + halfBoxW + boxGap;
   ctx.fillStyle = "#ecfdf5";
   ctx.strokeStyle = "#6ee7b7";
@@ -327,84 +401,104 @@ export function renderContrachequeCanvas(
   ctx.textAlign = "left";
   ctx.fillStyle = "#047857";
   ctx.font = "700 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-  ctx.fillText("SALÁRIO FIXO + COMISSÕES ATÉ O MOMENTO", rightBoxX + 10, boxesY + 17);
+  ctx.fillText("SALÁRIO FIXO INTEGRAL + COMISSÕES / MÍNIMOS", rightBoxX + 10, boxesY + 18);
   ctx.fillStyle = "#065f46";
-  ctx.font = "900 17px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-  ctx.fillText(currencyBRL(res.salarioFixoMaisComissoes), rightBoxX + 10, boxesY + 42);
+  ctx.font = "900 18px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillText(currencyBRL(res.salarioFixoMaisComissoes), rightBoxX + 10, boxesY + 44);
 
   curY += resumoBoxH + 14;
 
-  // --- 5. DEMONSTRATIVO DIÁRIO RESUMIDO (2 COLUNAS PARA CABER EM 1 FOLHA) ---
-  drawSectionLabel(`Demonstrativo Diário Resumido (${res.diasNoMes} dias)`);
+  const breakPoints: number[] = [];
+
+  // --- 5. DISCRIMINAÇÃO DIÁRIA COMPLETA ---
+  drawSectionLabel(`Discriminação Diária Completa (${res.diasNoMes} dias)`);
   drawCardBox(diarioBoxH);
 
-  // Cabeçalho da grade 2 colunas
   ctx.fillStyle = "#f1f5f9";
   ctx.beginPath();
   ctx.roundRect(padX + 1, curY + 1, cardW - 2, diarioHeaderH, [9, 9, 0, 0]);
   ctx.fill();
 
-  const drawSubHead = (startX: number, colW: number) => {
-    ctx.fillStyle = "#334155";
-    ctx.font = "700 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-    ctx.textAlign = "left";
-    ctx.fillText("DIA", startX + 12, curY + 17);
-    ctx.textAlign = "right";
-    ctx.fillText("BASE", startX + colW * 0.56, curY + 17);
-    ctx.fillText("COMISSÃO", startX + colW - 12, curY + 17);
-  };
+  const xDia = padX + 12;
+  const xBaseEnd = xDia + colW.dia + colW.base;
+  const xComEnd = xBaseEnd + colW.comissao;
+  const xVarEnd = xComEnd + colW.variavel;
+  const xFixoEnd = xVarEnd + colW.fixoDia;
+  const xTotEnd = xFixoEnd + colW.totalDia;
+  const xResumoStart = xTotEnd + 14;
 
-  const colPaneW = cardW / 2;
-  drawSubHead(padX, colPaneW);
-  drawSubHead(padX + colPaneW, colPaneW);
+  ctx.fillStyle = "#334155";
+  ctx.font = "700 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText("DIA", xDia, curY + 18);
+  ctx.textAlign = "right";
+  ctx.fillText("BASE", xBaseEnd, curY + 18);
+  ctx.fillText("COM. (%)", xComEnd, curY + 18);
+  ctx.fillText("VARIÁVEL", xVarEnd, curY + 18);
+  ctx.fillText("FIXO/DIA", xFixoEnd, curY + 18);
+  ctx.fillText("TOTAL DIA", xTotEnd, curY + 18);
+  ctx.textAlign = "left";
+  ctx.fillText("RESUMO DETALHADO", xResumoStart, curY + 18);
 
-  // Divisor central vertical entre as 2 metades do mês
-  ctx.strokeStyle = "#cbd5e1";
-  ctx.beginPath();
-  ctx.moveTo(padX + colPaneW, curY + 4);
-  ctx.lineTo(padX + colPaneW, curY + diarioBoxH - diarioFooterH);
-  ctx.stroke();
+  let yRow = curY + diarioHeaderH;
+  breakPoints.push(yRow);
 
-  const drawDailyCell = (r: PagamentoRow | undefined, startX: number, yRow: number, colW: number) => {
-    if (!r) return;
+  rowLayouts.forEach(({ row: r, lines, height }, idx) => {
     const isFuture = !!r.futuro;
-    const textY = yRow + 14;
+    if (idx % 2 === 1) {
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(padX + 1, yRow, cardW - 2, height);
+    }
+
+    ctx.strokeStyle = "#f1f5f9";
+    ctx.beginPath();
+    ctx.moveTo(padX + 10, yRow);
+    ctx.lineTo(padX + cardW - 10, yRow);
+    ctx.stroke();
+
+    const firstBaselineY = yRow + 16;
 
     ctx.textAlign = "left";
     ctx.fillStyle = isFuture ? "#94a3b8" : "#0f172a";
-    ctx.font = "600 10.5px Consolas, Monaco, monospace";
-    ctx.fillText(String(r.dia).padStart(2, "0"), startX + 12, textY);
+    ctx.font = "700 10.5px Consolas, Monaco, monospace";
+    ctx.fillText(String(r.dia).padStart(2, "0"), xDia, firstBaselineY);
 
     ctx.textAlign = "right";
     ctx.fillStyle = isFuture ? "#94a3b8" : "#475569";
     ctx.font = "500 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-    ctx.fillText(isFuture ? "—" : currencyBRL(r.faturamento), startX + colW * 0.56, textY);
+    ctx.fillText(isFuture ? "—" : currencyBRL(r.faturamento), xBaseEnd, firstBaselineY);
 
-    ctx.fillStyle = isFuture ? "#94a3b8" : r.comissao > 0 ? "#15803d" : "#64748b";
-    ctx.font = r.comissao > 0 && !isFuture
-      ? "700 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
-      : "500 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-    ctx.fillText(isFuture ? "—" : currencyBRL(r.comissao), startX + colW - 12, textY);
-  };
+    ctx.fillStyle = isFuture ? "#94a3b8" : "#475569";
+    ctx.fillText(isFuture ? "—" : currencyBRL(r.comissao), xComEnd, firstBaselineY);
 
-  for (let i = 0; i < half; i++) {
-    const yRow = curY + diarioHeaderH + 4 + i * rowH;
-    if (i % 2 === 1) {
-      ctx.fillStyle = "#f8fafc";
-      ctx.fillRect(padX + 2, yRow, cardW - 4, rowH);
-    }
-    drawDailyCell(rows[i], padX, yRow, colPaneW);
-    drawDailyCell(rows[i + half], padX + colPaneW, yRow, colPaneW);
-  }
+    ctx.fillStyle = isFuture ? "#94a3b8" : r.usouDiaria ? "#d97706" : "#15803d";
+    ctx.font = isFuture
+      ? "500 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+      : "700 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillText(isFuture ? "—" : currencyBRL(r.considerado), xVarEnd, firstBaselineY);
 
-  // Re-desenha divisor vertical sobre faixas zebradas
-  ctx.strokeStyle = "#e2e8f0";
-  ctx.beginPath();
-  ctx.moveTo(padX + colPaneW, curY + 4);
-  ctx.lineTo(padX + colPaneW, curY + diarioBoxH - diarioFooterH);
-  ctx.stroke();
+    ctx.fillStyle = isFuture ? "#94a3b8" : "#475569";
+    ctx.font = "500 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillText(isFuture ? "—" : currencyBRL(r.fixoDia), xFixoEnd, firstBaselineY);
 
-  // Rodapé interno da tabela (totais resumidos)
+    ctx.fillStyle = isFuture ? "#94a3b8" : "#0f172a";
+    ctx.font = isFuture
+      ? "500 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+      : "700 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    ctx.fillText(isFuture ? "—" : currencyBRL(r.totalDia), xTotEnd, firstBaselineY);
+
+    ctx.textAlign = "left";
+    ctx.fillStyle = isFuture ? "#94a3b8" : r.usouDiaria ? "#92400e" : "#334155";
+    ctx.font = "400 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+    lines.forEach((ln, li) => {
+      ctx.fillText(ln, xResumoStart, firstBaselineY + li * 13);
+    });
+
+    yRow += height;
+    breakPoints.push(yRow);
+  });
+
+  // Rodapé interno da tabela
   const footTableY = curY + diarioBoxH - diarioFooterH;
   ctx.fillStyle = "#f1f5f9";
   ctx.beginPath();
@@ -419,19 +513,30 @@ export function renderContrachequeCanvas(
 
   ctx.textAlign = "left";
   ctx.fillStyle = "#0f172a";
-  ctx.font = "700 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
-  ctx.fillText(`APURADO: ${res.diasDecorridos}/${res.diasNoMes} DIAS`, padX + 14, footTableY + 18);
+  ctx.font = "700 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillText(`TOTAIS (${res.diasDecorridos}/${res.diasNoMes}d)`, xDia, footTableY + 21);
 
   ctx.textAlign = "right";
+  ctx.fillStyle = "#475569";
+  ctx.fillText(currencyBRL(res.somaComissoesBrutas), xComEnd, footTableY + 21);
   ctx.fillStyle = "#15803d";
-  ctx.font = "700 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+  ctx.fillText(currencyBRL(res.somaVariavelApurada), xVarEnd, footTableY + 21);
+  ctx.fillStyle = "#0f172a";
+  ctx.fillText(currencyBRL(res.salarioFixoProporcional), xFixoEnd, footTableY + 21);
+  ctx.fillStyle = "#1e3a8a";
+  ctx.fillText(currencyBRL(res.totalRecebido), xTotEnd, footTableY + 21);
+
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#475569";
+  ctx.font = "600 10px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
   ctx.fillText(
-    `Comissões: ${currencyBRL(res.somaComissoes)}   •   Média/dia: ${currencyBRL(res.mediaComissaoDia)}`,
-    padX + cardW - 14,
-    footTableY + 18,
+    `Média variável/dia: ${currencyBRL(res.mediaVariavelDia)} • Fixo integral + variável: ${currencyBRL(res.salarioFixoMaisComissoes)}`,
+    xResumoStart,
+    footTableY + 21,
   );
 
   curY += diarioBoxH + 16;
+  breakPoints.push(curY);
 
   // --- 6. ASSINATURA & RODAPÉ PADRÃO RODOLFO TV ---
   ctx.save();
@@ -449,7 +554,7 @@ export function renderContrachequeCanvas(
   ctx.fillStyle = "#475569";
   ctx.font = "500 10.5px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
   ctx.fillText(
-    "Recebi os valores discriminados neste demonstrativo.   Data: ____/____/______   Assinatura: _________________________",
+    "Recebi os valores discriminados neste demonstrativo.   Data: ____/____/______   Assinatura: _________________________________",
     centerX,
     curY,
   );
@@ -468,7 +573,22 @@ export function renderContrachequeCanvas(
     curY,
   );
 
-  return canvas;
+  breakPoints.push(totalHeight);
+
+  return {
+    canvas,
+    logicalWidth: width,
+    logicalHeight: totalHeight,
+    scale,
+    breakPoints,
+  };
+}
+
+export function renderContrachequeCanvas(
+  rows: PagamentoRow[],
+  res: PagamentoResumo,
+): HTMLCanvasElement {
+  return renderContrachequeInternal(rows, res).canvas;
 }
 
 /* ------------------------------- TXT -------------------------------- */
@@ -479,7 +599,7 @@ export function exportTXT(rows: PagamentoRow[], res: PagamentoResumo) {
     ...resumoLines(res),
     "",
     COLS.join(" | "),
-    "-".repeat(72),
+    "-".repeat(120),
     ...rows.map((r) => rowValues(r).join(" | ")),
   ];
   download(new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" }), `${baseName(res)}.txt`);
@@ -496,7 +616,15 @@ export function exportXLSX(rows: PagamentoRow[], res: PagamentoResumo) {
     ...rows.map(rowValues),
   ];
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws["!cols"] = [{ wch: 6 }, { wch: 16 }, { wch: 16 }, { wch: 28 }];
+  ws["!cols"] = [
+    { wch: 6 },
+    { wch: 16 },
+    { wch: 15 },
+    { wch: 16 },
+    { wch: 14 },
+    { wch: 16 },
+    { wch: 95 },
+  ];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Contracheque");
   XLSX.writeFile(wb, `${baseName(res)}.xlsx`);
@@ -504,26 +632,66 @@ export function exportXLSX(rows: PagamentoRow[], res: PagamentoResumo) {
 
 /* ------------------------------- PDF -------------------------------- */
 export function exportPDF(rows: PagamentoRow[], res: PagamentoResumo) {
-  const canvas = renderContrachequeCanvas(rows, res);
-  const imgData = canvas.toDataURL("image/png");
+  const rendered = renderContrachequeInternal(rows, res);
+  const { canvas, logicalWidth, logicalHeight, scale, breakPoints } = rendered;
+
   const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
-  const pageW = pdf.internal.pageSize.getWidth();
-  const pageH = pdf.internal.pageSize.getHeight();
+  const pageW = pdf.internal.pageSize.getWidth(); // 210mm
+  const pageH = pdf.internal.pageSize.getHeight(); // 297mm
 
-  const maxW = pageW - 20;
-  const maxH = pageH - 16;
-  const ratio = canvas.width / canvas.height;
-  let targetW = maxW;
-  let targetH = targetW / ratio;
+  const marginX = 8;
+  const marginY = 8;
+  const targetW = pageW - marginX * 2; // 194mm
+  const maxPageCanvasH = (pageH - marginY * 2) * (logicalWidth / targetW);
 
-  if (targetH > maxH) {
-    targetH = maxH;
-    targetW = targetH * ratio;
+  let sliceStart = 0;
+  let pageIndex = 0;
+
+  while (sliceStart < logicalHeight - 1) {
+    const idealEnd = sliceStart + maxPageCanvasH;
+    let sliceEnd = logicalHeight;
+
+    if (idealEnd < logicalHeight) {
+      const candidates = breakPoints.filter((bp) => bp > sliceStart + 40 && bp <= idealEnd);
+      sliceEnd = candidates.length > 0 ? candidates[candidates.length - 1] : Math.min(logicalHeight, idealEnd);
+    }
+
+    const sliceH = Math.max(1, sliceEnd - sliceStart);
+    const sliceCanvas = document.createElement("canvas");
+    sliceCanvas.width = logicalWidth * scale;
+    sliceCanvas.height = Math.ceil(sliceH * scale);
+    const sCtx = sliceCanvas.getContext("2d")!;
+    sCtx.fillStyle = "#f8fafc";
+    sCtx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+    sCtx.drawImage(
+      canvas,
+      0,
+      sliceStart * scale,
+      logicalWidth * scale,
+      sliceH * scale,
+      0,
+      0,
+      logicalWidth * scale,
+      sliceH * scale,
+    );
+
+    if (pageIndex > 0) pdf.addPage();
+    const targetH = (sliceH / logicalWidth) * targetW;
+    pdf.addImage(
+      sliceCanvas.toDataURL("image/png"),
+      "PNG",
+      marginX,
+      marginY,
+      targetW,
+      targetH,
+      undefined,
+      "FAST",
+    );
+
+    sliceStart = sliceEnd;
+    pageIndex++;
   }
 
-  const targetX = (pageW - targetW) / 2;
-  const targetY = (pageH - targetH) / 2;
-  pdf.addImage(imgData, "PNG", targetX, targetY, targetW, targetH, undefined, "FAST");
   pdf.save(`${baseName(res)}.pdf`);
 }
 
@@ -542,7 +710,7 @@ export async function exportDOCX(rows: PagamentoRow[], res: PagamentoResumo) {
   const header = reportHeaderLines("CONTRACHEQUE — PLANILHA DE PAGAMENTOS");
   const border = { style: BorderStyle.SINGLE, size: 1, color: "CCCCCC" };
   const borders = { top: border, bottom: border, left: border, right: border };
-  const widths = [900, 2200, 2200, 5140];
+  const widths = [700, 1400, 1300, 1400, 1300, 1400, 3940];
   const total = widths.reduce((a, b) => a + b, 0);
 
   const cell = (text: string, i: number, bold = false, fill?: string) =>
@@ -550,20 +718,20 @@ export async function exportDOCX(rows: PagamentoRow[], res: PagamentoResumo) {
       borders,
       width: { size: widths[i], type: WidthType.DXA },
       shading: fill ? { fill, type: ShadingType.CLEAR } : undefined,
-      margins: { top: 60, bottom: 60, left: 100, right: 100 },
-      children: [new Paragraph({ children: [new TextRun({ text, bold, size: 18 })] })],
+      margins: { top: 60, bottom: 60, left: 80, right: 80 },
+      children: [new Paragraph({ children: [new TextRun({ text, bold, size: 16 })] })],
     });
 
   const doc = new Document({
     styles: { default: { document: { run: { font: "Arial", size: 20 } } } },
     sections: [
       {
-        properties: { page: { size: { width: 12240, height: 15840 }, margin: { top: 1000, right: 900, bottom: 1000, left: 900 } } },
+        properties: { page: { size: { width: 12240, height: 15840 }, margin: { top: 900, right: 700, bottom: 900, left: 700 } } },
         children: [
           new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: header[0], bold: true, size: 32 })] }),
           new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: header[1], bold: true, size: 24 })] }),
           new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: header[2], size: 18 })] }),
-          new Paragraph({ children: [new TextRun({ text: "CONTRACHEQUE — DEMONSTRATIVO DE PAGAMENTO", bold: true, size: 24, color: "2563EB" })], spacing: { before: 200, after: 160 } }),
+          new Paragraph({ children: [new TextRun({ text: "CONTRACHEQUE — DEMONSTRATIVO DETALHADO DE PAGAMENTO", bold: true, size: 24, color: "2563EB" })], spacing: { before: 200, after: 160 } }),
           ...resumoLines(res).map((l) => new Paragraph({ children: [new TextRun({ text: l, size: 18 })] })),
           new Paragraph({ children: [new TextRun("")] }),
           new Table({
