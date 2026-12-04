@@ -27,7 +27,7 @@ import {
   Tv,
   X,
 } from "lucide-react";
-import { compareVencimentoAsc, currencyBRL, diasParaVencer, formatDateBR, formatDateTimeBR, getClienteDestino, maskPhoneBR, matchesClienteSearch, statusMeta, whatsappLink } from "@/lib/iptv";
+import { compareComSelecionadoPrimeiro, currencyBRL, diasParaVencer, formatDateBR, formatDateTimeBR, getClienteDestino, maskPhoneBR, matchesClienteSearch, statusMeta, whatsappLink } from "@/lib/iptv";
 import { navigateToClienteDestino } from "@/components/universal-cliente-search-input";
 import {
   ClienteSearchResultRow,
@@ -165,7 +165,9 @@ export function GlobalClienteSearch() {
         }
       }
     });
-    return Array.from(map.values()).sort(compareVencimentoAsc).slice(0, 50);
+    return Array.from(map.values())
+      .sort((a, b) => compareComSelecionadoPrimeiro(a, b, null, q))
+      .slice(0, 50);
   }, [inMemoryClientes, searchData?.clientes, tokens]);
 
   const revResults = useMemo(() => {

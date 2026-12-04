@@ -6,7 +6,7 @@ import { Search, X } from "lucide-react";
 import { fetchClientes } from "@/lib/queries";
 import { Input } from "@/components/ui/input";
 import {
-  compareVencimentoAsc,
+  compareComSelecionadoPrimeiro,
   extrairNomeBaseCliente,
   getClienteDestino,
   isClienteVencido,
@@ -76,7 +76,7 @@ export function useUniversalClienteSearch(query: string, excluidosProp?: any[]) 
       else ativosCount++;
     }
 
-    matched.sort((a, b) => compareVencimentoAsc(a.cliente, b.cliente));
+    matched.sort((a, b) => compareComSelecionadoPrimeiro(a.cliente, b.cliente, null, trimmed));
 
     return {
       allClientes: clientes as any[],

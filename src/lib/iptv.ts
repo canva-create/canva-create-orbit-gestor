@@ -566,14 +566,15 @@ export function extrairNomeBaseCliente(nome: string): {
   const trimmed = nome.trim();
 
   const regex =
-    /[\s\-_/(\[]*(?:(?:tela|conta|conex[aã]o|ponto|tv)\s*)?(\b(?:[0-9]{1,2}|um|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|primeir[oa]|segund[oa]|terceir[oa]|quart[oa]|quint[oa]|sext[oa]|s[eé]tim[oa]|oitav[oa]|non[oa]|d[eé]cim[oa])\b|\b(?:iii|viii|vii|vi|iv|ix|ii|i|v|x)\b)[ªº]?(?:\s*(?:tela|conta|conex[aã]o|ponto|tv))?[\s\-)\]]*$/i;
+    /[\s\-_/(\[]*(?:(?:tela|conta|conex[aã]o|ponto|tv)\s*)?(\b(?:[0-9]{1,2}|um|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|primeir[oa]|segund[oa]|terceir[oa]|quart[oa]|quint[oa]|sext[oa]|s[eé]tim[oa]|oitav[oa]|non[oa]|d[eé]cim[oa])\b|\b(?:iii|viii|vii|vi|iv|ix|ii|i|v|x)\b)[ªº°]?(?:\s*(?:tela|conta|conex[aã]o|ponto|tv))?[\s\-)\]]*$/i;
 
   const match = trimmed.match(regex);
   if (match && match.index !== undefined) {
     const rawMatch = normalizeSearchText(match[1]);
     const base = trimmed.slice(0, match.index).trim().replace(/[\s\-_/(\[]+$/, "").trim();
     if (base.length >= 2) {
-      const ordinalNum = ORDINAIS_MAP[rawMatch] ?? null;
+      const ordinalNum =
+        ORDINAIS_MAP[rawMatch] ?? (/^\d+$/.test(rawMatch) ? Number(rawMatch) : null);
       return {
         base,
         sufixo: match[0].trim().replace(/^[(\[\-_/]+|[)\]]+$/g, "").trim(),
@@ -813,4 +814,48 @@ export function agruparClientesPesquisa(
   }
 
   return groups.sort((a, b) => compareVencimentoAsc(a.primaryCliente, b.primaryCliente));
+}
+
+/**
+ * Pontua relevância de um cliente para o texto buscado (ex.: "Joanilson Lopes 22"
+ * pontua "Joanilson Lopes 22°" acima de "Joanilson Lopes 220°"), empatando termos
+ * genéricos no mesmo nível para preservar a ordenação por vencimento.
+ */
+export function getClienteSearchRelevance(c: any, query: string): number {
+  const normQ = normalizeSearchText(query).trim();
+  if (!normQ) return 0;
+  const normNome = normalizeSearchText(c?.nome).trim();
+  if (!normNome) return 0;
+  if (normNome === normQ) return 3;
+
+  const tokens = normQ.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return 0;
+
+  const words = normNome.split(/[^a-z0-9]+/).filter(Boolean);
+  if (tokens.every((t) => words.includes(t))) return 2;
+
+  return normNome.includes(normQ) ? 1 : 0;
+}
+
+/**
+ * Coloca a conta selecionada (ou a correspondência exata buscada quando não há seleção)
+ * na 1ª posição e ordena as demais em ordem crescente de vencimento (do mais antigo
+ * vencido ao mais atual presente).
+ */
+export function compareComSelecionadoPrimeiro(
+  a: any,
+  b: any,
+  selectedId?: string | null,
+  query?: string
+): number {
+  if (selectedId) {
+    const aSel = a?.id === selectedId;
+    const bSel = b?.id === selectedId;
+    if (aSel !== bSel) return aSel ? -1 : 1;
+  } else if (query && query.trim().length > 0) {
+    const ra = getClienteSearchRelevance(a, query);
+    const rb = getClienteSearchRelevance(b, query);
+    if (ra !== rb) return rb - ra;
+  }
+  return compareVencimentoAsc(a, b);
 }

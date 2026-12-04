@@ -18,7 +18,7 @@ import { fetchAplicativosCatalogo, fetchAplicativosSites, findAppSiteUrl } from 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   addDaysISO,
-  compareVencimentoAsc,
+  compareComSelecionadoPrimeiro,
   currencyBRL,
   diasParaVencer,
   encontrarTodasContasCliente,
@@ -53,7 +53,7 @@ import {
 import { toast } from "sonner";
 import { StatCard } from "@/components/stat-card";
 import * as XLSX from "xlsx";
-import { PaginationControls, INITIAL_LOAD, LOAD_STEP, type PageSize } from "@/components/pagination-controls";
+import { PaginationControls, INITIAL_LOAD, LOAD_STEP, PAGE_SIZES, type PageSize } from "@/components/pagination-controls";
 import { DensityToggle, densityClass, type Density } from "@/components/density-toggle";
 import { confirmDialog } from "@/lib/confirm";
 import { AtivacaoClienteDialog } from "@/components/ativacao-cliente-dialog";
@@ -174,7 +174,7 @@ function VencidosPage() {
     .filter((c: any) => (grupoClienteInfo ? grupoClienteInfo.ids.has(c.id) : matchesClienteSearch(c, q)));
 
   const vencidos = useMemo(() => {
-    const comparator = grupoClienteInfo || q.trim().length > 0 ? compareVencimentoAsc : sortClientesVencidos;
+    const useSearchOrder = Boolean(grupoClienteInfo || q.trim().length > 0);
     return applyFilters(
       (clientes as any[]).filter((c) => {
         if (!isClienteVencido(c)) return false;
@@ -184,8 +184,12 @@ function VencidosPage() {
         if (atrasoFiltro === "mais2d") return d !== null && d < -2;
         return true;
       }),
-    ).sort(comparator);
-  }, [clientes, q, pagamentoFiltro, servidorFiltro, atrasoFiltro, grupoClienteInfo]);
+    ).sort((a: any, b: any) =>
+      useSearchOrder
+        ? compareComSelecionadoPrimeiro(a, b, highlightedId, q)
+        : sortClientesVencidos(a, b)
+    );
+  }, [clientes, q, pagamentoFiltro, servidorFiltro, atrasoFiltro, grupoClienteInfo, highlightedId]);
 
   const statsVencidos = useMemo(() => {
     const list = (clientes as any[]).filter(isClienteVencido);
@@ -207,12 +211,15 @@ function VencidosPage() {
   const lista = tab === "vencidos" ? vencidos : excluidosLista;
   const total = lista.length;
   const loaded = Math.min(loadedCount, total);
-  const totalPages = Math.max(1, Math.ceil(loaded / pageSize));
+  const effectivePageSize: PageSize = grupoClienteInfo
+    ? (PAGE_SIZES.find((s) => s >= total && s >= pageSize) ?? 100)
+    : pageSize;
+  const totalPages = Math.max(1, Math.ceil(loaded / effectivePageSize));
   const safePage = Math.min(page, totalPages);
-  const pageStart = (safePage - 1) * pageSize;
+  const pageStart = (safePage - 1) * effectivePageSize;
   const paginated = useMemo(
-    () => lista.slice(0, loaded).slice(pageStart, pageStart + pageSize),
-    [lista, loaded, pageStart, pageSize],
+    () => lista.slice(0, loaded).slice(pageStart, pageStart + effectivePageSize),
+    [lista, loaded, pageStart, effectivePageSize],
   );
 
   async function remove(id: string) {
@@ -644,6 +651,21 @@ function VencidosPage() {
     qc.invalidateQueries();
   }
 
+  function handleSelectSearchCliente(cliente: any, destino: { subTab?: SubTab }) {
+    const pool = [...(clientes as any[]), ...(excluidos as any[])];
+    const contas = encontrarTodasContasCliente(cliente, pool);
+    const baseQuery =
+      extrairNomeBaseCliente(String(cliente.nome ?? "")).base || cliente.nome || "";
+    setQ(baseQuery);
+    setTab(destino.subTab ?? "vencidos");
+    setAtrasoFiltro("todos");
+    setPagamentoFiltro("todos");
+    setServidorFiltro("todos");
+    setHighlightedId(cliente.id);
+    setLoadedCount((prev) => Math.max(prev, contas.length));
+    setPage(1);
+  }
+
   const tabConfig: Record<SubTab, { title: string; sub: string; icon: any; tone: string; badgeClass: string; badgeText: string; headerBg: string }> = {
     vencidos: { title: "Vencidos", sub: "Todos os clientes com pagamentos vencidos, em ordem de dias de atraso", icon: AlertTriangle, tone: "text-red-400", badgeClass: "bg-red-600 text-white border border-red-500 shadow-xs font-extrabold", badgeText: "VENCIDO", headerBg: "bg-red-500/10" },
     excluidos: { title: "Excluídos", sub: "Clientes removidos manualmente — lixeira de segurança", icon: Trash2, tone: "text-orange-400", badgeClass: "bg-orange-500/20 text-orange-400 border border-orange-500/40", badgeText: "EXCLUÍDO", headerBg: "bg-orange-500/10" },
@@ -701,20 +723,7 @@ function VencidosPage() {
             currentArea="vencidos"
             currentSubTab={tab}
             excluidos={excluidos as any[]}
-            onSelectLocal={(cliente, destino) => {
-              const pool = [...(clientes as any[]), ...(excluidos as any[])];
-              const contas = encontrarTodasContasCliente(cliente, pool);
-              const baseQuery =
-                extrairNomeBaseCliente(String(cliente.nome ?? "")).base || cliente.nome || "";
-              setQ(baseQuery);
-              setTab(destino.subTab ?? "vencidos");
-              setAtrasoFiltro("todos");
-              setPagamentoFiltro("todos");
-              setServidorFiltro("todos");
-              setHighlightedId(cliente.id);
-              setLoadedCount((prev) => Math.max(prev, contas.length));
-              setPage(1);
-            }}
+            onSelectLocal={handleSelectSearchCliente}
             className="flex-1"
           />
           {tab === "vencidos" && (
@@ -1006,15 +1015,7 @@ function VencidosPage() {
                     currentArea="vencidos"
                     currentSubTab={tab}
                     excluidos={excluidos as any[]}
-                    onSelectLocal={(cliente, destino) => {
-                      setQ(cliente.nome ?? "");
-                      setTab(destino.subTab ?? "vencidos");
-                      setAtrasoFiltro("todos");
-                      setPagamentoFiltro("todos");
-                      setServidorFiltro("todos");
-                      setHighlightedId(cliente.id);
-                      setPage(1);
-                    }}
+                    onSelectLocal={handleSelectSearchCliente}
                   />
                 </TableCell></TableRow>
               )}
@@ -1024,7 +1025,7 @@ function VencidosPage() {
         <PaginationControls
           total={total}
           loaded={loaded}
-          pageSize={pageSize}
+          pageSize={effectivePageSize}
           page={safePage}
           onPageSizeChange={(v) => { setPageSize(v); setPage(1); }}
           onPageChange={setPage}

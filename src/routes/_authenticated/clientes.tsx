@@ -19,7 +19,7 @@ import { fetchAplicativosCatalogo, fetchAplicativosSites, findAppSiteUrl } from 
 import { useMemo, useRef, useState } from "react";
 import {
   addDaysISO,
-  compareVencimentoAsc,
+  compareComSelecionadoPrimeiro,
   currencyBRL,
   diasParaVencer,
   encontrarTodasContasCliente,
@@ -57,7 +57,7 @@ import { toast } from "sonner";
 import { StatCard } from "@/components/stat-card";
 import { AlertTriangle, Clock, CalendarClock, DollarSign, TrendingUp, CheckCircle2, CalendarDays } from "lucide-react";
 import * as XLSX from "xlsx";
-import { PaginationControls, INITIAL_LOAD, LOAD_STEP, type PageSize } from "@/components/pagination-controls";
+import { PaginationControls, INITIAL_LOAD, LOAD_STEP, PAGE_SIZES, type PageSize } from "@/components/pagination-controls";
 import { DensityToggle, densityClass, type Density } from "@/components/density-toggle";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
@@ -294,17 +294,20 @@ function ClientesPage() {
         matchF = (dias === null || dias >= 0) && c.status !== "cancelado" && c.status !== "suspenso";
       }
       return matchQ && matchServ && matchF;
-    }).sort(compareVencimentoAsc);
-  }, [clientes, clientesAtivos, q, filtro, servidorFiltro, grupoClienteInfo]);
+    }).sort((a: any, b: any) => compareComSelecionadoPrimeiro(a, b, highlightedId, q));
+  }, [clientes, clientesAtivos, q, filtro, servidorFiltro, grupoClienteInfo, highlightedId]);
 
   const totalFiltered = filtered.length;
   const loaded = Math.min(loadedCount, totalFiltered);
-  const totalPages = Math.max(1, Math.ceil(loaded / pageSize));
+  const effectivePageSize: PageSize = grupoClienteInfo
+    ? (PAGE_SIZES.find((s) => s >= totalFiltered && s >= pageSize) ?? 100)
+    : pageSize;
+  const totalPages = Math.max(1, Math.ceil(loaded / effectivePageSize));
   const safePage = Math.min(page, totalPages);
-  const pageStart = (safePage - 1) * pageSize;
+  const pageStart = (safePage - 1) * effectivePageSize;
   const pageItems = useMemo(
-    () => filtered.slice(0, loaded).slice(pageStart, pageStart + pageSize),
-    [filtered, loaded, pageStart, pageSize],
+    () => filtered.slice(0, loaded).slice(pageStart, pageStart + effectivePageSize),
+    [filtered, loaded, pageStart, effectivePageSize],
   );
 
   const stats = useMemo(() => {
@@ -1251,6 +1254,25 @@ function ClientesPage() {
     qc.invalidateQueries({ queryKey: ["clientes"] });
   }
 
+  function handleSelectSearchCliente(cliente: any, destino: { filtro?: string }) {
+    const contas = encontrarTodasContasCliente(cliente, clientes as any[]);
+    const hasMixed = contas.some((a: any) => !isClienteAtivo(a));
+    const baseQuery =
+      extrairNomeBaseCliente(String(cliente.nome ?? "")).base || cliente.nome || "";
+    setQ(baseQuery);
+    setFiltro(
+      destino.filtro && destino.filtro !== "todos"
+        ? destino.filtro
+        : hasMixed
+        ? "todos_cadastros"
+        : "todos"
+    );
+    setServidorFiltro("todos");
+    setHighlightedId(cliente.id);
+    setLoadedCount((prev) => Math.max(prev, contas.length));
+    setPage(1);
+  }
+
   return (
     <div className="p-6 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1318,24 +1340,7 @@ function ClientesPage() {
             setPage(1);
           }}
           currentArea="clientes"
-          onSelectLocal={(cliente, destino) => {
-            const contas = encontrarTodasContasCliente(cliente, clientes as any[]);
-            const hasMixed = contas.some((a: any) => !isClienteAtivo(a));
-            const baseQuery =
-              extrairNomeBaseCliente(String(cliente.nome ?? "")).base || cliente.nome || "";
-            setQ(baseQuery);
-            setFiltro(
-              destino.filtro && destino.filtro !== "todos"
-                ? destino.filtro
-                : hasMixed
-                ? "todos_cadastros"
-                : "todos"
-            );
-            setServidorFiltro("todos");
-            setHighlightedId(cliente.id);
-            setLoadedCount((prev) => Math.max(prev, contas.length));
-            setPage(1);
-          }}
+          onSelectLocal={handleSelectSearchCliente}
           className="flex-1 min-w-[200px]"
           inputClassName="h-9"
         />
@@ -1658,13 +1663,7 @@ function ClientesPage() {
                   <UniversalCrossTabEmptyHint
                     query={q}
                     currentArea="clientes"
-                    onSelectLocal={(cliente, destino) => {
-                      setQ(cliente.nome ?? "");
-                      setFiltro(destino.filtro ?? "todos");
-                      setServidorFiltro("todos");
-                      setHighlightedId(cliente.id);
-                      setPage(1);
-                    }}
+                    onSelectLocal={handleSelectSearchCliente}
                   />
                 </TableCell></TableRow>
               )}
@@ -1674,7 +1673,7 @@ function ClientesPage() {
         <PaginationControls
           total={totalFiltered}
           loaded={loaded}
-          pageSize={pageSize}
+          pageSize={effectivePageSize}
           page={safePage}
           onPageSizeChange={(v) => { setPageSize(v); setPage(1); }}
           onPageChange={setPage}
