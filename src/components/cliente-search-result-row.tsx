@@ -186,12 +186,14 @@ function useCopyFeedback() {
 function CopyChip({
   label,
   value,
+  renderedValue,
   copyValue,
   icon,
   className,
 }: {
   label: string;
   value: string;
+  renderedValue?: React.ReactNode;
   copyValue?: string;
   icon?: React.ReactNode;
   className?: string;
@@ -212,13 +214,45 @@ function CopyChip({
       <span className="text-muted-foreground text-[10px] uppercase tracking-wide shrink-0">
         {label}:
       </span>
-      <span className="font-medium truncate">{value}</span>
+      <span className="font-medium truncate">{renderedValue ?? value}</span>
       {copied ? (
         <Check className="h-3 w-3 text-emerald-400 shrink-0" />
       ) : (
         <Copy className="h-3 w-3 opacity-60 shrink-0" />
       )}
     </button>
+  );
+}
+
+/**
+ * Formata o texto de validade destacando em vermelho os dias vencidos,
+ * em amarelo "Vence hoje" e em verde os dias restantes para vencer,
+ * padronizando com as cores dos botões VENCIDO / VENCE HOJE / ATIVO.
+ */
+function renderValidadeChipValue(dias: number): React.ReactNode {
+  if (dias < 0) {
+    const abs = Math.abs(dias);
+    const diaPalavra = abs === 1 ? "dia" : "dias";
+    return (
+      <>
+        Vencido há <span className="font-extrabold text-red-600 dark:text-red-500">{abs}</span> {diaPalavra}
+      </>
+    );
+  }
+  if (dias === 0) {
+    return <span className="font-extrabold text-amber-600 dark:text-amber-500">Vence hoje</span>;
+  }
+  if (dias === 1) {
+    return (
+      <>
+        Falta <span className="font-extrabold text-emerald-600 dark:text-emerald-500">1</span> dia (amanhã)
+      </>
+    );
+  }
+  return (
+    <>
+      Faltam <span className="font-extrabold text-emerald-600 dark:text-emerald-500">{dias}</span> dias
+    </>
   );
 }
 
@@ -538,6 +572,7 @@ export function ClienteSearchResultRow({
             <CopyChip
               label="Validade"
               value={validade.validadeLabel}
+              renderedValue={renderValidadeChipValue(validade.dias)}
               copyValue={validade.validadeLabel}
               icon={<Clock className="h-3 w-3 text-muted-foreground shrink-0" />}
               className="tabular-nums"
