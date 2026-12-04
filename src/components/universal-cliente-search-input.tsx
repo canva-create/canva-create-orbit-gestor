@@ -6,10 +6,13 @@ import { Search, X } from "lucide-react";
 import { fetchClientes } from "@/lib/queries";
 import { Input } from "@/components/ui/input";
 import {
-  getClienteDestino,
+  agruparClientesPesquisa,
+  extrairNomeBaseCliente,
   isClienteVencido,
   matchesClienteSearch,
   type ClienteDestino,
+  type ClienteSearchGroup,
+  type SearchScopeHint,
 } from "@/lib/iptv";
 import {
   ClienteSearchResultRow,
@@ -19,7 +22,7 @@ import { cn } from "@/lib/utils";
 
 const MAX_DROPDOWN_RESULTS = 50;
 
-type ScopeFilter = "todos" | "ativos" | "vencidos" | "excluidos";
+type ScopeFilter = SearchScopeHint;
 
 export function useUniversalClienteSearch(query: string, excluidosProp?: any[]) {
   const qc = useQueryClient();
@@ -35,10 +38,11 @@ export function useUniversalClienteSearch(query: string, excluidosProp?: any[]) 
     if (!trimmed) {
       return {
         allClientes: clientes as any[],
-        allMatches: [] as Array<{ cliente: any; destino: ClienteDestino }>,
-        ativosCount: 0,
-        vencidosCount: 0,
-        excluidosCount: 0,
+        allClientesPool: clientes as any[],
+        allGroups: [] as ClienteSearchGroup[],
+        ativosGroups: [] as ClienteSearchGroup[],
+        vencidosGroups: [] as ClienteSearchGroup[],
+        excluidosGroups: [] as ClienteSearchGroup[],
       };
     }
 
@@ -57,38 +61,18 @@ export function useUniversalClienteSearch(query: string, excluidosProp?: any[]) 
       }
     }
 
-    const matched = combined
-      .filter((c) => matchesClienteSearch(c, trimmed))
-      .map((cliente) => ({
-        cliente,
-        destino: getClienteDestino(cliente),
-      }));
-
-    let ativosCount = 0;
-    let vencidosCount = 0;
-    let excluidosCount = 0;
-
-    for (const item of matched) {
-      if (item.cliente.deleted_at) excluidosCount++;
-      else if (isClienteVencido(item.cliente)) vencidosCount++;
-      else ativosCount++;
-    }
-
-    matched.sort((a, b) => {
-      const aDel = a.cliente.deleted_at ? 1 : 0;
-      const bDel = b.cliente.deleted_at ? 1 : 0;
-      if (aDel !== bDel) return aDel - bDel;
-      return String(a.cliente.nome ?? "").localeCompare(String(b.cliente.nome ?? ""), "pt-BR", {
-        sensitivity: "base",
-      });
-    });
+    const matched = combined.filter((c) => matchesClienteSearch(c, trimmed));
+    const ativosSubset = matched.filter((c) => !c.deleted_at && !isClienteVencido(c));
+    const vencidosSubset = matched.filter((c) => !c.deleted_at && isClienteVencido(c));
+    const excluidosSubset = matched.filter((c) => !!c.deleted_at);
 
     return {
       allClientes: clientes as any[],
-      allMatches: matched,
-      ativosCount,
-      vencidosCount,
-      excluidosCount,
+      allClientesPool: combined,
+      allGroups: agruparClientesPesquisa(matched, combined, "todos"),
+      ativosGroups: agruparClientesPesquisa(ativosSubset, combined, "ativos"),
+      vencidosGroups: agruparClientesPesquisa(vencidosSubset, combined, "vencidos"),
+      excluidosGroups: agruparClientesPesquisa(excluidosSubset, combined, "excluidos"),
     };
   }, [clientes, excluidosCached, query]);
 }
@@ -98,11 +82,12 @@ export function navigateToClienteDestino(
   cliente: any,
   destino: ClienteDestino
 ) {
+  const baseQuery = extrairNomeBaseCliente(String(cliente?.nome ?? "")).base || cliente?.nome || "";
   if (destino.to === "/vencidos") {
     navigate({
       to: "/vencidos",
       search: {
-        q: cliente.nome ?? "",
+        q: baseQuery,
         clienteId: cliente.id ?? "",
         tab: destino.subTab ?? "vencidos",
         atraso: "todos",
@@ -112,7 +97,7 @@ export function navigateToClienteDestino(
     navigate({
       to: "/clientes",
       search: {
-        q: cliente.nome ?? "",
+        q: baseQuery,
         clienteId: cliente.id ?? "",
         filtro: destino.filtro ?? "todos",
       } as any,
@@ -126,7 +111,7 @@ type UniversalClienteSearchInputProps = {
   currentArea: "clientes" | "vencidos";
   currentSubTab?: "vencidos" | "excluidos";
   excluidos?: any[];
-  onSelectLocal?: (cliente: any, destino: ClienteDestino) => void;
+  onSelectLocal?: (cliente: any, destino: ClienteDestino, contas?: any[]) => void;
   placeholder?: string;
   className?: string;
   inputClassName?: string;
@@ -152,19 +137,17 @@ export function UniversalClienteSearchInput({
   const [activeIndex, setActiveIndex] = useState(-1);
   const [scope, setScope] = useState<ScopeFilter>("todos");
 
-  const { allClientes, allMatches, ativosCount, vencidosCount, excluidosCount } =
+  const { allClientesPool, allGroups, ativosGroups, vencidosGroups, excluidosGroups } =
     useUniversalClienteSearch(value, excluidos);
 
   const filteredByScope = useMemo(() => {
-    if (scope === "todos") return allMatches;
-    if (scope === "excluidos") return allMatches.filter((m) => !!m.cliente.deleted_at);
-    if (scope === "vencidos") {
-      return allMatches.filter((m) => !m.cliente.deleted_at && isClienteVencido(m.cliente));
-    }
-    return allMatches.filter((m) => !m.cliente.deleted_at && !isClienteVencido(m.cliente));
-  }, [allMatches, scope]);
+    if (scope === "ativos") return ativosGroups;
+    if (scope === "vencidos") return vencidosGroups;
+    if (scope === "excluidos") return excluidosGroups;
+    return allGroups;
+  }, [allGroups, ativosGroups, vencidosGroups, excluidosGroups, scope]);
 
-  const visibleMatches = useMemo(
+  const visibleGroups = useMemo(
     () => filteredByScope.slice(0, MAX_DROPDOWN_RESULTS),
     [filteredByScope]
   );
@@ -188,13 +171,13 @@ export function UniversalClienteSearchInput({
     return () => document.removeEventListener("mousedown", handleOutside);
   }, []);
 
-  function handleSelect(cliente: any, destino: ClienteDestino) {
+  function handleSelect(cliente: any, destino: ClienteDestino, contas?: any[]) {
     setOpen(false);
     setActiveIndex(-1);
 
     const sameRoute = destino.area === currentArea;
     if (sameRoute && onSelectLocal) {
-      onSelectLocal(cliente, destino);
+      onSelectLocal(cliente, destino, contas);
       return;
     }
     navigateToClienteDestino(navigate, cliente, destino);
@@ -211,7 +194,7 @@ export function UniversalClienteSearchInput({
       return;
     }
 
-    if (!isDropdownOpen || visibleMatches.length === 0) {
+    if (!isDropdownOpen || visibleGroups.length === 0) {
       if (e.key === "ArrowDown" && value.trim().length > 0) {
         setOpen(true);
       }
@@ -220,14 +203,18 @@ export function UniversalClienteSearchInput({
 
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActiveIndex((prev) => (prev + 1) % visibleMatches.length);
+      setActiveIndex((prev) => (prev + 1) % visibleGroups.length);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setActiveIndex((prev) => (prev <= 0 ? visibleMatches.length - 1 : prev - 1));
-    } else if (e.key === "Enter" && activeIndex >= 0 && visibleMatches[activeIndex]) {
+      setActiveIndex((prev) => (prev <= 0 ? visibleGroups.length - 1 : prev - 1));
+    } else if (e.key === "Enter" && activeIndex >= 0 && visibleGroups[activeIndex]) {
       e.preventDefault();
-      const item = visibleMatches[activeIndex];
-      handleSelect(item.cliente, item.destino);
+      const group = visibleGroups[activeIndex];
+      handleSelect(
+        group.primaryCliente,
+        group.destino,
+        group.contas.map((a) => a.cliente)
+      );
     }
   }
 
@@ -272,7 +259,7 @@ export function UniversalClienteSearchInput({
                       : "bg-background/70 text-foreground border-border/70 hover:bg-accent"
                   )}
                 >
-                  Todos ({allMatches.length})
+                  Todos ({allGroups.length})
                 </button>
                 <button
                   type="button"
@@ -284,7 +271,7 @@ export function UniversalClienteSearchInput({
                       : "bg-background/70 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/10"
                   )}
                 >
-                  Ativos ({ativosCount})
+                  Ativos ({ativosGroups.length})
                 </button>
                 <button
                   type="button"
@@ -296,9 +283,9 @@ export function UniversalClienteSearchInput({
                       : "bg-background/70 text-red-400 border-red-500/30 hover:bg-red-500/10"
                   )}
                 >
-                  Vencidos ({vencidosCount})
+                  Vencidos ({vencidosGroups.length})
                 </button>
-                {excluidosCount > 0 && (
+                {excluidosGroups.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setScope("excluidos")}
@@ -309,7 +296,7 @@ export function UniversalClienteSearchInput({
                         : "bg-background/70 text-orange-400 border-orange-500/30 hover:bg-orange-500/10"
                     )}
                   >
-                    Excluídos ({excluidosCount})
+                    Excluídos ({excluidosGroups.length})
                   </button>
                 )}
               </div>
@@ -333,21 +320,29 @@ export function UniversalClienteSearchInput({
             </div>
 
             <div className="flex-1 overflow-y-auto divide-y divide-border/50">
-              {visibleMatches.length === 0 ? (
+              {visibleGroups.length === 0 ? (
                 <div className="px-4 py-8 text-sm text-muted-foreground text-center">
                   Nenhum cliente encontrado nesta categoria.
                 </div>
               ) : (
                 <ul className="divide-y divide-border/50">
-                  {visibleMatches.map(({ cliente: c, destino }, idx) => (
-                    <li key={c.id}>
+                  {visibleGroups.map((group, idx) => (
+                    <li key={group.key}>
                       <ClienteSearchResultRow
-                        cliente={c}
-                        destino={destino}
-                        allClientes={allClientes}
-                        isCurrentTab={isCurrentTabItem(destino)}
+                        cliente={group.primaryCliente}
+                        displayNome={group.displayNome}
+                        contas={group.contas}
+                        destino={group.destino}
+                        allClientes={allClientesPool}
+                        isCurrentTab={isCurrentTabItem(group.destino)}
                         isHighlighted={activeIndex === idx}
-                        onNavigate={() => handleSelect(c, destino)}
+                        onNavigate={(targetCliente, targetDestino) =>
+                          handleSelect(
+                            targetCliente ?? group.primaryCliente,
+                            targetDestino ?? group.destino,
+                            group.contas.map((a) => a.cliente)
+                          )
+                        }
                       />
                     </li>
                   ))}
@@ -420,42 +415,50 @@ export function UniversalCrossTabEmptyHint({
   currentArea: "clientes" | "vencidos";
   currentSubTab?: "vencidos" | "excluidos";
   excluidos?: any[];
-  onSelectLocal?: (cliente: any, destino: ClienteDestino) => void;
+  onSelectLocal?: (cliente: any, destino: ClienteDestino, contas?: any[]) => void;
 }) {
   const navigate = useNavigate();
-  const { allClientes, allMatches } = useUniversalClienteSearch(query, excluidos);
+  const { allClientesPool, allGroups } = useUniversalClienteSearch(query, excluidos);
 
-  const otherTabMatches = useMemo(
+  const otherTabGroups = useMemo(
     () =>
-      allMatches.filter(({ destino }) => {
+      allGroups.filter(({ destino }) => {
         if (destino.area !== currentArea) return true;
         if (currentArea === "vencidos" && currentSubTab && destino.subTab) {
           return destino.subTab !== currentSubTab;
         }
         return false;
       }),
-    [allMatches, currentArea, currentSubTab]
+    [allGroups, currentArea, currentSubTab]
   );
 
-  if (!query.trim() || otherTabMatches.length === 0) return null;
+  if (!query.trim() || otherTabGroups.length === 0) return null;
 
   return (
     <div className="mt-4 w-full text-left rounded-xl border border-primary/30 bg-primary/5 overflow-hidden">
       <div className="px-4 py-2.5 text-xs font-semibold text-foreground border-b border-primary/20 bg-primary/10">
-        Encontrado(s) {otherTabMatches.length} cliente(s) correspondente(s) em outra aba:
+        Encontrado(s) {otherTabGroups.length} cliente(s) correspondente(s) em outra aba:
       </div>
       <div className="divide-y divide-border/50 max-h-[60vh] overflow-y-auto">
-        {otherTabMatches.slice(0, 15).map(({ cliente: c, destino }) => (
+        {otherTabGroups.slice(0, 15).map((group) => (
           <ClienteSearchResultRow
-            key={c.id}
-            cliente={c}
-            destino={destino}
-            allClientes={allClientes}
-            onNavigate={() => {
-              if (destino.area === currentArea && onSelectLocal) {
-                onSelectLocal(c, destino);
+            key={group.key}
+            cliente={group.primaryCliente}
+            displayNome={group.displayNome}
+            contas={group.contas}
+            destino={group.destino}
+            allClientes={allClientesPool}
+            onNavigate={(targetCliente, targetDestino) => {
+              const alvo = targetCliente ?? group.primaryCliente;
+              const dest = targetDestino ?? group.destino;
+              if (dest.area === currentArea && onSelectLocal) {
+                onSelectLocal(
+                  alvo,
+                  dest,
+                  group.contas.map((a) => a.cliente)
+                );
               } else {
-                navigateToClienteDestino(navigate, c, destino);
+                navigateToClienteDestino(navigate, alvo, dest);
               }
             }}
           />

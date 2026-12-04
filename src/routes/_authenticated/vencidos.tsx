@@ -16,7 +16,23 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AlertTriangle, Trash2, Copy, RefreshCw, Eye, Download, ClipboardCopy, DollarSign as DollarIcon, Send, RotateCcw, MoreVertical, Smartphone, User, Users, Phone, MessageCircle, ExternalLink, Clock, History, AlertCircle, Undo2, FileText, Pencil } from "lucide-react";
 import { fetchAplicativosCatalogo, fetchAplicativosSites, findAppSiteUrl } from "@/lib/aplicativos";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { addDaysISO, currencyBRL, diasParaVencer, formatDateBR, formatDateTimeBR, isClienteVencido, maskPhoneBR, matchesClienteSearch, sortClientesVencidos, statusMeta, toISODate, whatsappLink } from "@/lib/iptv";
+import {
+  addDaysISO,
+  compareVencimentoAsc,
+  currencyBRL,
+  diasParaVencer,
+  encontrarTodasContasCliente,
+  formatDateBR,
+  formatDateTimeBR,
+  isClienteAtivo,
+  isClienteVencido,
+  maskPhoneBR,
+  matchesClienteSearch,
+  sortClientesVencidos,
+  statusMeta,
+  toISODate,
+  whatsappLink,
+} from "@/lib/iptv";
 import { ClienteDialog } from "@/components/cliente-dialog";
 import { AcrescentarDiasDialog } from "@/components/acrescentar-dias-dialog";
 import { reverterUltimaRenovacao } from "@/lib/reverter-renovacao";
@@ -113,31 +129,52 @@ function VencidosPage() {
     }
   }, [searchParams.atraso]);
 
+  const grupoClienteInfo = useMemo(() => {
+    if (!highlightedId) return null;
+    const pool = [...(clientes as any[]), ...(excluidos as any[])];
+    const alvo = pool.find((c) => c.id === highlightedId);
+    if (!alvo) return null;
+    const contas = encontrarTodasContasCliente(alvo, pool);
+    const nomeBase = extrairNomeBaseCliente(String(alvo.nome ?? "")).base || alvo.nome || "";
+    const ativasCount = contas.filter((c: any) => !c.deleted_at && isClienteAtivo(c)).length;
+    return {
+      alvo,
+      nomeBase,
+      contas,
+      ativasCount,
+      ids: new Set(contas.map((c: any) => c.id)),
+    };
+  }, [clientes, excluidos, highlightedId]);
+
   useEffect(() => {
     if (!searchParams.clienteId) {
       openedFromSearchRef.current = null;
       return;
     }
     if (openedFromSearchRef.current === searchParams.clienteId) return;
-    const cliente = (clientes as any[]).find((c) => c.id === searchParams.clienteId) ||
-                    (excluidos as any[]).find((c) => c.id === searchParams.clienteId);
+    const pool = [...(clientes as any[]), ...(excluidos as any[])];
+    const cliente = pool.find((c) => c.id === searchParams.clienteId);
     if (!cliente) return;
     openedFromSearchRef.current = searchParams.clienteId;
-    setQ(cliente.nome ?? searchParams.q ?? "");
+    const contas = encontrarTodasContasCliente(cliente, pool);
+    const baseQuery = extrairNomeBaseCliente(String(cliente.nome ?? "")).base || cliente.nome || searchParams.q || "";
+    setQ(baseQuery);
     setPagamentoFiltro("todos");
     setServidorFiltro("todos");
     setAtrasoFiltro("todos");
     setTab(cliente.deleted_at ? "excluidos" : "vencidos");
     setHighlightedId(cliente.id);
+    setLoadedCount((prev) => Math.max(prev, contas.length));
     setPage(1);
   }, [clientes, excluidos, searchParams.clienteId, searchParams.q]);
 
   const applyFilters = (list: any[]) => list
     .filter((c: any) => pagamentoFiltro === "todos" || (c.status_pagamento ?? "devendo") === pagamentoFiltro)
     .filter((c: any) => servidorFiltro === "todos" || c.servidor_id === servidorFiltro)
-    .filter((c: any) => matchesClienteSearch(c, q));
+    .filter((c: any) => (grupoClienteInfo ? grupoClienteInfo.ids.has(c.id) : matchesClienteSearch(c, q)));
 
   const vencidos = useMemo(() => {
+    const comparator = grupoClienteInfo || q.trim().length > 0 ? compareVencimentoAsc : sortClientesVencidos;
     return applyFilters(
       (clientes as any[]).filter((c) => {
         if (!isClienteVencido(c)) return false;
@@ -147,8 +184,8 @@ function VencidosPage() {
         if (atrasoFiltro === "mais2d") return d !== null && d < -2;
         return true;
       }),
-    ).sort(sortClientesVencidos);
-  }, [clientes, q, pagamentoFiltro, servidorFiltro, atrasoFiltro]);
+    ).sort(comparator);
+  }, [clientes, q, pagamentoFiltro, servidorFiltro, atrasoFiltro, grupoClienteInfo]);
 
   const statsVencidos = useMemo(() => {
     const list = (clientes as any[]).filter(isClienteVencido);
@@ -664,13 +701,21 @@ function VencidosPage() {
             currentArea="vencidos"
             currentSubTab={tab}
             excluidos={excluidos as any[]}
-            onSelectLocal={(cliente, destino) => {
-              setQ(cliente.nome ?? "");
+            onSelectLocal={(cliente, destino, contasGrupo) => {
+              const pool = [...(clientes as any[]), ...(excluidos as any[])];
+              const contas =
+                contasGrupo && contasGrupo.length > 0
+                  ? contasGrupo
+                  : encontrarTodasContasCliente(cliente, pool);
+              const baseQuery =
+                extrairNomeBaseCliente(String(cliente.nome ?? "")).base || cliente.nome || "";
+              setQ(baseQuery);
               setTab(destino.subTab ?? "vencidos");
               setAtrasoFiltro("todos");
               setPagamentoFiltro("todos");
               setServidorFiltro("todos");
               setHighlightedId(cliente.id);
+              setLoadedCount((prev) => Math.max(prev, contas.length));
               setPage(1);
             }}
             className="flex-1"
@@ -707,6 +752,47 @@ function VencidosPage() {
         </div>
       </Card>
 
+      {grupoClienteInfo && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-xs">
+          <span>
+            Exibindo <strong>{lista.length}</strong> conta(s) nesta aba para{" "}
+            <strong>{grupoClienteInfo.nomeBase}</strong> (em ordem de vencimento).
+            {grupoClienteInfo.ativasCount > 0 && (
+              <> Há também <strong>{grupoClienteInfo.ativasCount}</strong> conta(s) ativa(s).</>
+            )}
+          </span>
+          <div className="flex items-center gap-2">
+            {grupoClienteInfo.ativasCount > 0 && (
+              <Link
+                to="/clientes"
+                search={{
+                  q: grupoClienteInfo.nomeBase,
+                  clienteId: grupoClienteInfo.alvo.id,
+                  filtro: "todos_cadastros",
+                } as any}
+              >
+                <Button type="button" size="sm" variant="default" className="h-7 px-2.5 text-xs">
+                  Ver todas as {grupoClienteInfo.contas.length} contas
+                </Button>
+              </Link>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 px-2.5 text-xs"
+              onClick={() => {
+                setQ("");
+                setHighlightedId(null);
+                setPage(1);
+              }}
+            >
+              Mostrar todos
+            </Button>
+          </div>
+        </div>
+      )}
+
       <Card className="overflow-hidden">
         <div className={`overflow-x-auto ${densityClass(density)}`}>
           <Table>
@@ -736,7 +822,9 @@ function VencidosPage() {
                 const lucro = Number(c.valor_pago) - custo;
                 const isExcluido = tab === "excluidos";
                 const contasVinculadas = encontrarContasVinculadas(c, clientes);
+                const contasTodas = encontrarTodasContasCliente(c, clientes);
                 const isMulti = contasVinculadas.length > 1;
+                const showTotalContasBadge = contasTodas.length > 1;
                 const creds = getClientCredentials(c);
                 const macOrLogin = creds.mac || creds.usuario || c.mac || "";
                 const deviceOrSenha = creds.device || creds.senha || c.device || "";
@@ -750,18 +838,22 @@ function VencidosPage() {
                     key={c.id}
                     className={cn(
                       "text-xs",
-                      highlightedId === c.id && "bg-primary/15 ring-1 ring-inset ring-primary/40"
+                      highlightedId === c.id
+                        ? "bg-primary/20 ring-1 ring-inset ring-primary/50"
+                        : grupoClienteInfo?.ids.has(c.id)
+                        ? "bg-primary/10 ring-1 ring-inset ring-primary/25"
+                        : undefined
                     )}
                   >
                     <TableCell className="font-medium">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <CopyableCell value={c.nome} />
-                        {isMulti && (
+                        {showTotalContasBadge && (
                           <Badge
                             className="text-[10px] px-1.5 py-0 bg-purple-500/15 border border-purple-500/30 text-purple-400 font-semibold cursor-help"
-                            title={`Cliente com ${contasVinculadas.length} contas vinculadas pelo mesmo telefone (${contasVinculadas.map((a: any) => `${a.nome} - Venc: ${formatDateBR(a.data_vencimento)}`).join(', ')})`}
+                            title={`Cliente com ${contasTodas.length} contas cadastradas (${contasTodas.map((a: any) => `${a.nome} - Venc: ${formatDateBR(a.data_vencimento)}`).join(', ')})`}
                           >
-                            {contasVinculadas.length} Contas
+                            {contasTodas.length} Contas
                           </Badge>
                         )}
                       </div>

@@ -538,4 +538,279 @@ export function getValidadeMeta(dataVenc: string | Date | null | undefined): Val
     pillClass: "border-emerald-500/45 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300",
     accentBorderClass: "border-l-emerald-500",
   };
+}
+
+const ORDINAIS_MAP: Record<string, number> = {
+  "1": 1, "01": 1, um: 1, primeiro: 1, primeira: 1, i: 1,
+  "2": 2, "02": 2, dois: 2, duas: 2, segundo: 2, segunda: 2, ii: 2,
+  "3": 3, "03": 3, tres: 3, terceiro: 3, terceira: 3, iii: 3,
+  "4": 4, "04": 4, quatro: 4, quarto: 4, quarta: 4, iv: 4,
+  "5": 5, "05": 5, cinco: 5, quinto: 5, quinta: 5, v: 5,
+  "6": 6, "06": 6, seis: 6, sexto: 6, sexta: 6, vi: 6,
+  "7": 7, "07": 7, sete: 7, setimo: 7, setima: 7, vii: 7,
+  "8": 8, "08": 8, oito: 8, oitavo: 8, oitava: 8, viii: 8,
+  "9": 9, "09": 9, nove: 9, nono: 9, nona: 9, ix: 9,
+  "10": 10, dez: 10, decimo: 10, decima: 10, x: 10,
+};
+
+/**
+ * Extrai a raiz base do nome do cliente, isolando numerais ou ordinais no final
+ * (ex.: "João Silva 1", "João Silva - Tela 2", "João Silva 2ª Conta").
+ */
+export function extrairNomeBaseCliente(nome: string): {
+  base: string;
+  sufixo: string;
+  ordinalNum: number | null;
+} {
+  if (!nome) return { base: "", sufixo: "", ordinalNum: null };
+  const trimmed = nome.trim();
+
+  const regex =
+    /[\s\-_/(\[]*(?:(?:tela|conta|conex[aã]o|ponto|tv)\s*)?(\b(?:[0-9]{1,2}|um|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|primeir[oa]|segund[oa]|terceir[oa]|quart[oa]|quint[oa]|sext[oa]|s[eé]tim[oa]|oitav[oa]|non[oa]|d[eé]cim[oa])\b|\b(?:iii|viii|vii|vi|iv|ix|ii|i|v|x)\b)[ªº]?(?:\s*(?:tela|conta|conex[aã]o|ponto|tv))?[\s\-)\]]*$/i;
+
+  const match = trimmed.match(regex);
+  if (match && match.index !== undefined) {
+    const rawMatch = normalizeSearchText(match[1]);
+    const base = trimmed.slice(0, match.index).trim().replace(/[\s\-_/(\[]+$/, "").trim();
+    if (base.length >= 2) {
+      const ordinalNum = ORDINAIS_MAP[rawMatch] ?? null;
+      return {
+        base,
+        sufixo: match[0].trim().replace(/^[(\[\-_/]+|[)\]]+$/g, "").trim(),
+        ordinalNum,
+      };
+    }
+  }
+
+  return { base: trimmed, sufixo: "", ordinalNum: null };
+}
+
+export function cleanPhoneForLinking(p: any): string {
+  const digits = String(p ?? "").replace(/\D/g, "");
+  if (digits.startsWith("55") && digits.length >= 12) {
+    return digits.slice(2);
+  }
+  return digits;
+}
+
+function getNormBaseNome(nome: any): string {
+  const { base } = extrairNomeBaseCliente(String(nome ?? ""));
+  return normalizeSearchText(base).trim();
+}
+
+function buildPhonesByBaseMap(pool: any[]): Map<string, Set<string>> {
+  const map = new Map<string, Set<string>>();
+  for (const item of pool) {
+    const phone = cleanPhoneForLinking(item?.telefone || item?.celular || item?.whatsapp);
+    const normBase = getNormBaseNome(item?.nome);
+    if (phone.length >= 8 && normBase.length >= 2) {
+      let set = map.get(normBase);
+      if (!set) {
+        set = new Set<string>();
+        map.set(normBase, set);
+      }
+      set.add(phone);
+    }
+  }
+  return map;
+}
+
+function getClienteGroupKey(c: any, phonesByBase: Map<string, Set<string>>): string {
+  const bucket = c?.deleted_at ? "deleted" : "active";
+  const phone = cleanPhoneForLinking(c?.telefone || c?.celular || c?.whatsapp);
+  const normBase = getNormBaseNome(c?.nome);
+
+  if (phone.length >= 8) {
+    return `${bucket}:tel:${phone}`;
+  }
+  if (normBase.length >= 2) {
+    const phones = phonesByBase.get(normBase);
+    if (phones && phones.size === 1) {
+      const onlyPhone = Array.from(phones)[0];
+      return `${bucket}:tel:${onlyPhone}`;
+    }
+    return `${bucket}:nome:${normBase}`;
+  }
+  return `${bucket}:id:${c?.id ?? ""}`;
+}
+
+/**
+ * Ordena clientes/contas por data de vencimento em ordem crescente (do menor para o maior).
+ * Cadastros não excluídos vêm antes de excluídos e registros sem data vão ao final.
+ */
+export function compareVencimentoAsc(a: any, b: any): number {
+  const aDel = a?.deleted_at ? 1 : 0;
+  const bDel = b?.deleted_at ? 1 : 0;
+  if (aDel !== bDel) return aDel - bDel;
+
+  const aHas = Boolean(a?.data_vencimento);
+  const bHas = Boolean(b?.data_vencimento);
+  if (aHas !== bHas) return aHas ? -1 : 1;
+  if (aHas && bHas) {
+    const ta = parseDateOnly(a.data_vencimento).getTime();
+    const tb = parseDateOnly(b.data_vencimento).getTime();
+    if (ta !== tb) return ta - tb;
+  }
+
+  const ordA = extrairNomeBaseCliente(String(a?.nome ?? "")).ordinalNum ?? 999;
+  const ordB = extrairNomeBaseCliente(String(b?.nome ?? "")).ordinalNum ?? 999;
+  if (ordA !== ordB) return ordA - ordB;
+
+  return String(a?.nome ?? "").localeCompare(String(b?.nome ?? ""), "pt-BR", {
+    numeric: true,
+    sensitivity: "base",
+  });
+}
+
+function buildDeduplicatedPool(pool: any[], extra?: any): any[] {
+  const seen = new Set<string>();
+  const out: any[] = [];
+  for (const item of pool) {
+    if (item?.id && !seen.has(item.id)) {
+      seen.add(item.id);
+      out.push(item);
+    }
+  }
+  if (extra && (!extra.id || !seen.has(extra.id))) {
+    out.push(extra);
+  }
+  return out;
+}
+
+/**
+ * Localiza TODAS as contas cadastradas do cliente (ativos, vencidos, cancelados/suspensos,
+ * incluindo 2ª, 3ª, 4ª conta), ordenadas do menor para o maior vencimento.
+ */
+export function encontrarTodasContasCliente(cliente: any, allClientes: any[]): any[] {
+  if (!cliente) return [];
+  const pool = buildDeduplicatedPool(Array.isArray(allClientes) ? allClientes : [], cliente);
+  const phonesByBase = buildPhonesByBaseMap(pool);
+  const targetKey = getClienteGroupKey(cliente, phonesByBase);
+
+  const contas = pool.filter((item) => getClienteGroupKey(item, phonesByBase) === targetKey);
+  if (contas.length === 0) return [cliente];
+  return contas.sort(compareVencimentoAsc);
+}
+
+export type SearchScopeHint = "todos" | "ativos" | "vencidos" | "excluidos";
+
+export type ClienteSearchAccount = {
+  cliente: any;
+  destino: ClienteDestino;
+};
+
+export type ClienteSearchGroup = {
+  key: string;
+  displayNome: string;
+  primaryCliente: any;
+  destino: ClienteDestino;
+  contas: ClienteSearchAccount[];
+};
+
+export function resolverDestinoClienteGrupo(
+  primaryCliente: any,
+  contas: any[],
+  scopeHint?: SearchScopeHint
+): ClienteDestino {
+  const lista = contas.length > 0 ? contas : [primaryCliente];
+  const nonDeleted = lista.filter((c) => !c?.deleted_at);
+
+  if (scopeHint === "excluidos" || nonDeleted.length === 0) {
+    const alvo = lista.find((c) => !!c?.deleted_at) ?? primaryCliente;
+    return getClienteDestino(alvo);
+  }
+
+  if (scopeHint === "vencidos") {
+    const alvo = nonDeleted.find(isClienteVencido) ?? primaryCliente;
+    return getClienteDestino(alvo);
+  }
+
+  const ativas = nonDeleted.filter(isClienteAtivo);
+  if (scopeHint === "ativos" || ativas.length > 0) {
+    const hasMixed = nonDeleted.some((c) => !isClienteAtivo(c));
+    const alvo = ativas[0] ?? nonDeleted[0];
+    const baseDest = getClienteDestino(alvo);
+    if (hasMixed) {
+      return {
+        ...baseDest,
+        area: "clientes",
+        to: "/clientes",
+        filtro: "todos_cadastros",
+        label: "Ativos e Vencidos",
+      };
+    }
+    return baseDest;
+  }
+
+  const outros = nonDeleted.find((c) => c?.status === "cancelado" || c?.status === "suspenso");
+  if (outros) {
+    const baseDest = getClienteDestino(outros);
+    if (nonDeleted.length > 1) {
+      return {
+        ...baseDest,
+        area: "clientes",
+        to: "/clientes",
+        filtro: "todos_cadastros",
+      };
+    }
+    return baseDest;
+  }
+
+  return getClienteDestino(nonDeleted[0] ?? primaryCliente);
+}
+
+/**
+ * Agrupa resultados de pesquisa por cliente (eliminando nomes repetidos em múltiplos
+ * registros), anexa todas as contas vinculadas e ordena tanto as contas quanto os grupos
+ * pelo vencimento crescente (do menor para o maior).
+ */
+export function agruparClientesPesquisa(
+  matchedClients: any[],
+  allClientesPool: any[],
+  scopeHint: SearchScopeHint = "todos"
+): ClienteSearchGroup[] {
+  const pool = buildDeduplicatedPool(allClientesPool);
+  const phonesByBase = buildPhonesByBaseMap(pool.length > 0 ? pool : matchedClients);
+
+  const groupedMatches = new Map<string, any[]>();
+  for (const c of matchedClients) {
+    if (!c) continue;
+    const key = getClienteGroupKey(c, phonesByBase);
+    const list = groupedMatches.get(key);
+    if (list) list.push(c);
+    else groupedMatches.set(key, [c]);
+  }
+
+  const groups: ClienteSearchGroup[] = [];
+  for (const [key, matches] of groupedMatches.entries()) {
+    const sortedMatches = [...matches].sort(compareVencimentoAsc);
+    const rep = sortedMatches[0];
+
+    const linkedPool = pool.length > 0 ? pool : sortedMatches;
+    const contasRaw = linkedPool
+      .filter((item) => getClienteGroupKey(item, phonesByBase) === key)
+      .sort(compareVencimentoAsc);
+    const finalContasRaw = contasRaw.length > 0 ? contasRaw : sortedMatches;
+
+    const primaryCliente = finalContasRaw[0];
+    const basesUnicas = new Set(finalContasRaw.map((item) => getNormBaseNome(item?.nome)).filter(Boolean));
+    const rawBase = extrairNomeBaseCliente(String(primaryCliente?.nome ?? "")).base;
+    const displayNome =
+      basesUnicas.size === 1 && rawBase.length >= 2
+        ? rawBase
+        : String(rep?.nome ?? primaryCliente?.nome ?? "").trim();
+
+    groups.push({
+      key,
+      displayNome: displayNome || String(primaryCliente?.nome ?? ""),
+      primaryCliente,
+      destino: resolverDestinoClienteGrupo(primaryCliente, finalContasRaw, scopeHint),
+      contas: finalContasRaw.map((cliente) => ({
+        cliente,
+        destino: getClienteDestino(cliente),
+      })),
+    });
+  }
+
+  return groups.sort((a, b) => compareVencimentoAsc(a.primaryCliente, b.primaryCliente));
 }

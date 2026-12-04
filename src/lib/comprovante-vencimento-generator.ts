@@ -6,8 +6,10 @@ import {
   downloadBlob,
   FRASE_RODOLFO_TV,
 } from "./comprovante-ativacao-generator";
-import { currencyBRL, diasParaVencer, maskPhoneBR } from "./iptv";
+import { currencyBRL, diasParaVencer, extrairNomeBaseCliente, maskPhoneBR } from "./iptv";
 import { drawRodolfoTVEmblem } from "./rodolfo-tv-emblem";
+
+export { extrairNomeBaseCliente };
 
 export interface ComprovanteVencimentoData {
   cliente: any;
@@ -24,57 +26,6 @@ export interface ExtractedCredentials {
   device?: string | null;
   usuario?: string | null;
   senha?: string | null;
-}
-
-/**
- * Mapeamento de termos ordinais em português para ordenação e identificação
- */
-const ORDINAIS_MAP: Record<string, number> = {
-  "1": 1, "01": 1, "um": 1, "primeiro": 1, "primeira": 1, "i": 1,
-  "2": 2, "02": 2, "dois": 2, "duas": 2, "segundo": 2, "segunda": 2, "ii": 2,
-  "3": 3, "03": 3, "tres": 3, "três": 3, "terceiro": 3, "terceira": 3, "iii": 3,
-  "4": 4, "04": 4, "quatro": 4, "quarto": 4, "quarta": 4, "iv": 4,
-  "5": 5, "05": 5, "cinco": 5, "quinto": 5, "quinta": 5, "v": 5,
-  "6": 6, "06": 6, "seis": 6, "sexto": 6, "sexta": 6, "vi": 6,
-  "7": 7, "07": 7, "sete": 7, "setimo": 7, "sétimo": 7, "setima": 7, "sétima": 7, "vii": 7,
-  "8": 8, "08": 8, "oito": 8, "oitavo": 8, "oitava": 8, "viii": 8,
-  "9": 9, "09": 9, "nove": 9, "nono": 9, "nona": 9, "ix": 9,
-  "10": 10, "dez": 10, "decimo": 10, "décimo": 10, "decima": 10, "décima": 10, "x": 10,
-};
-
-/**
- * Extrai a raiz base do nome do cliente, isolando numerais ou ordinais no final.
- * Exemplos:
- * - "João Silva 1" -> base: "João Silva", sufixo: "1", ordinalNum: 1
- * - "João Silva - Tela 2" -> base: "João Silva", sufixo: "Tela 2", ordinalNum: 2
- * - "João Silva Quarto" -> base: "João Silva", sufixo: "Quarto", ordinalNum: 4
- * - "João Silva (Ponto 3)" -> base: "João Silva", sufixo: "Ponto 3", ordinalNum: 3
- */
-export function extrairNomeBaseCliente(nome: string): {
-  base: string;
-  sufixo: string;
-  ordinalNum: number | null;
-} {
-  if (!nome) return { base: "", sufixo: "", ordinalNum: null };
-  const trimmed = nome.trim();
-
-  const regex = /[\s\-_/(\[]*(?:tela|conta|conex[aã]o|ponto|tv)?\s*(\b(?:[0-9]{1,2}|um|dois|duas|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|primeir[oa]|segund[oa]|terceir[oa]|quart[oa]|quint[oa]|sext[oa]|s[eé]tim[oa]|oitav[oa]|non[oa]|d[eé]cim[oa])\b|\b[ivxlcdm]+\b)[\s\-)\]]*$/i;
-
-  const match = trimmed.match(regex);
-  if (match) {
-    const rawMatch = match[1].toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    const base = trimmed.slice(0, match.index).trim().replace(/[\s\-_/(\[]+$/, "").trim();
-    if (base.length >= 2) {
-      const ordinalNum = ORDINAIS_MAP[rawMatch] ?? null;
-      return {
-        base,
-        sufixo: match[0].trim().replace(/^[(\[\-_/]+|[)\]]+$/g, "").trim(),
-        ordinalNum,
-      };
-    }
-  }
-
-  return { base: trimmed, sufixo: "", ordinalNum: null };
 }
 
 /**
