@@ -24,15 +24,12 @@ import {
 import {
   formatDateBR,
   formatDateTimeBR,
-  getClienteDestino,
   getValidadeMeta,
   isClienteAtivo,
   isClienteVencido,
-  normalizeSearchText,
   statusMeta,
   whatsappLink,
   type ClienteDestino,
-  type ClienteSearchAccount,
 } from "@/lib/iptv";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -426,38 +423,18 @@ export function ClienteValidadeBanner({
   );
 }
 
-function getClienteStatusBadge(c: any, dias: number | null) {
-  if (c?.deleted_at) {
-    return { label: "EXCLUÍDO", color: "bg-orange-600 text-white border-orange-500 shadow-xs font-extrabold" };
-  }
-  if (isClienteVencido(c)) {
-    return { label: "VENCIDO", color: "bg-red-600 text-white border-red-500 shadow-xs font-extrabold" };
-  }
-  if (isClienteAtivo(c) && dias === 0) {
-    return { label: "VENCE HOJE", color: "bg-amber-500 text-slate-950 border-amber-400 shadow-xs font-extrabold" };
-  }
-  if (isClienteAtivo(c)) {
-    return { label: "ATIVO", color: "bg-emerald-600 text-white border-emerald-500 shadow-xs font-extrabold" };
-  }
-  return { ...statusMeta(c?.status), color: "border-border/70 bg-muted/60 text-foreground font-semibold" };
-}
-
 type ClienteSearchResultRowProps = {
   cliente: any;
-  displayNome?: string;
-  contas?: ClienteSearchAccount[];
   destino: ClienteDestino;
   allClientes: any[];
   isCurrentTab?: boolean;
   isHighlighted?: boolean;
   navigateLabel?: string;
-  onNavigate: (targetCliente?: any, targetDestino?: ClienteDestino) => void;
+  onNavigate: () => void;
 };
 
 export function ClienteSearchResultRow({
   cliente: c,
-  displayNome,
-  contas,
   destino,
   allClientes,
   isCurrentTab = false,
@@ -465,283 +442,199 @@ export function ClienteSearchResultRow({
   navigateLabel,
   onNavigate,
 }: ClienteSearchResultRowProps) {
-  const sortedContas: ClienteSearchAccount[] =
-    contas && contas.length > 0 ? contas : [{ cliente: c, destino }];
-  const primaryValidade = getValidadeMeta(c.data_vencimento);
+  const validade = getValidadeMeta(c.data_vencimento);
   const creds = getClientCredentials(c);
-  const contasAtivasVinculadas = encontrarContasVinculadas(c, allClientes, true);
-  const hasColetivo = contasAtivasVinculadas.length > 1;
-  const totalContas = sortedContas.length;
-  const isMulti = totalContas > 1;
-  const nomeExibido = displayNome || c.nome;
-  const normHeaderNome = normalizeSearchText(nomeExibido).trim();
+  const contasVinculadas = encontrarContasVinculadas(c, allClientes, true);
+  const isMulti = contasVinculadas.length > 1;
 
-  const stBadge = getClienteStatusBadge(c, primaryValidade.dias);
+  const stBadge = c.deleted_at
+    ? { label: "EXCLUÍDO", color: "bg-orange-600 text-white border-orange-500 shadow-xs font-extrabold" }
+    : isClienteVencido(c)
+    ? { label: "VENCIDO", color: "bg-red-600 text-white border-red-500 shadow-xs font-extrabold" }
+    : isClienteAtivo(c) && validade.dias === 0
+    ? { label: "VENCE HOJE", color: "bg-amber-500 text-slate-950 border-amber-400 shadow-xs font-extrabold" }
+    : isClienteAtivo(c)
+    ? { label: "ATIVO", color: "bg-emerald-600 text-white border-emerald-500 shadow-xs font-extrabold" }
+    : { ...statusMeta(c.status), color: "border-border/70 bg-muted/60 text-foreground font-semibold" };
+
   const actionText = navigateLabel ?? (isCurrentTab ? "Localizar" : "Ir para aba");
-
-  function resolveClickDestino(contaDestino: ClienteDestino): ClienteDestino {
-    // Se o cliente tem contas mistas (Ativos + Vencidos) e o grupo leva para "todos_cadastros",
-    // preserva esse filtro amplo para todas as contas aparecerem juntas na aba.
-    if (destino.to === "/clientes" && destino.filtro === "todos_cadastros") {
-      return destino;
-    }
-    return contaDestino;
-  }
 
   return (
     <div
       role="button"
       tabIndex={0}
-      onClick={() => onNavigate(c, destino)}
+      onClick={onNavigate}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          onNavigate(c, destino);
+          onNavigate();
         }
       }}
-      title="Clique em qualquer parte para abrir o cadastro do cliente e todas as suas contas"
+      title="Clique em qualquer parte para abrir o cliente na aba correspondente"
       className={cn(
-        "group p-2.5 sm:px-4 sm:py-2.5 flex flex-col gap-2 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
+        "group p-2.5 sm:px-4 sm:py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2 cursor-pointer",
         SEARCH_ROW_HOVER_CLASS,
         isHighlighted && SEARCH_ROW_ACTIVE_CLASS
       )}
     >
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
-        <div className="min-w-0 flex-1 space-y-1.5">
-          {/* Linha 1: Nome único + cópia + status principal + quantidade de contas + localização */}
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="font-bold text-sm sm:text-base text-foreground group-hover:text-primary transition-colors">
-              {nomeExibido}
-            </span>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                void copiarCampoCliente(nomeExibido, "Nome");
-              }}
-              title="Copiar nome do cliente"
-              aria-label={`Copiar nome de ${nomeExibido}`}
-              className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border/60 bg-background/70 hover:bg-accent hover:border-primary/40 text-muted-foreground hover:text-foreground transition-colors cursor-pointer shrink-0"
-            >
-              <Copy className="h-3 w-3" />
-            </button>
-            <Badge variant="outline" className={cn("text-[11px] px-2.5 py-0.5 tracking-wide", stBadge.color)}>
-              {stBadge.label}
-            </Badge>
-            {isMulti && (
-              <Badge variant="outline" className="text-[11px] px-2 py-0.5 border-purple-500/40 bg-purple-500/15 text-purple-300 font-semibold">
-                {totalContas} Contas
-              </Badge>
-            )}
+      <div className="min-w-0 flex-1 space-y-1.5">
+        {/* Linha 1: Nome copiável + status em destaque principal (Ativo / Vence Hoje / Vencido) + localização */}
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="font-bold text-sm sm:text-base text-foreground group-hover:text-primary transition-colors text-left">
+            {c.nome}
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void copiarCampoCliente(c.nome, "Nome");
+            }}
+            title="Copiar nome do cliente"
+            aria-label={`Copiar nome de ${c.nome}`}
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border/60 bg-background/70 hover:bg-accent hover:border-primary/40 text-muted-foreground hover:text-foreground transition-colors cursor-pointer shrink-0"
+          >
+            <Copy className="h-3 w-3" />
+          </button>
+          <Badge variant="outline" className={cn("text-[11px] px-2.5 py-0.5 tracking-wide", stBadge.color)}>
+            {stBadge.label}
+          </Badge>
+          {isMulti && (
             <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-border/70 text-muted-foreground">
-              {isCurrentTab ? `${destino.label} (aba atual)` : destino.label}
+              {contasVinculadas.length} Contas
             </Badge>
-          </div>
-
-          {/* Linha 2 (quando conta única): Resumo compacto padrão */}
-          {!isMulti && (
-            <div className="flex items-center flex-wrap gap-1.5">
-              {c.servidor?.nome && (
-                <CopyChip
-                  label="Servidor"
-                  value={c.servidor.nome}
-                  icon={<Server className="h-3 w-3 text-muted-foreground shrink-0" />}
-                />
-              )}
-              {c.aplicativo && (
-                <CopyChip
-                  label="App"
-                  value={c.aplicativo}
-                  icon={<Tv className="h-3 w-3 text-muted-foreground shrink-0" />}
-                />
-              )}
-              {c.data_vencimento && (
-                <CopyChip
-                  label="Vencimento"
-                  value={primaryValidade.dataFormatada}
-                  copyValue={primaryValidade.dataFormatada}
-                  icon={<Calendar className="h-3 w-3 text-muted-foreground shrink-0" />}
-                  className="tabular-nums"
-                />
-              )}
-              {primaryValidade.dias !== null && (
-                <CopyChip
-                  label="Validade"
-                  value={primaryValidade.validadeLabel}
-                  copyValue={primaryValidade.validadeLabel}
-                  icon={<Clock className="h-3 w-3 text-muted-foreground shrink-0" />}
-                  className="tabular-nums"
-                />
-              )}
-              {c.deleted_at && (
-                <CopyChip
-                  label="Excluído em"
-                  value={formatDateTimeBR(c.deleted_at)}
-                />
-              )}
-            </div>
           )}
+          <Badge variant="outline" className="text-[10px] px-1.5 py-0 border-border/70 text-muted-foreground">
+            {isCurrentTab ? `${destino.label} (aba atual)` : destino.label}
+          </Badge>
         </div>
 
-        {/* Barra de ações rápidas (botões de ação isolam clique para não acionar navegação acidental) */}
-        <div className="flex items-center flex-wrap justify-end gap-1.5 shrink-0 pt-1.5 lg:pt-0 border-t border-border/40 lg:border-t-0">
+        {/* Linha 2: Resumo compacto padrão (Servidor, App, Vencimento, Validade) */}
+        <div className="flex items-center flex-wrap gap-1.5">
+          {c.servidor?.nome && (
+            <CopyChip
+              label="Servidor"
+              value={c.servidor.nome}
+              icon={<Server className="h-3 w-3 text-muted-foreground shrink-0" />}
+            />
+          )}
+          {c.aplicativo && (
+            <CopyChip
+              label="App"
+              value={c.aplicativo}
+              icon={<Tv className="h-3 w-3 text-muted-foreground shrink-0" />}
+            />
+          )}
+          {c.data_vencimento && (
+            <CopyChip
+              label="Vencimento"
+              value={validade.dataFormatada}
+              copyValue={validade.dataFormatada}
+              icon={<Calendar className="h-3 w-3 text-muted-foreground shrink-0" />}
+              className="tabular-nums"
+            />
+          )}
+          {validade.dias !== null && (
+            <CopyChip
+              label="Validade"
+              value={validade.validadeLabel}
+              copyValue={validade.validadeLabel}
+              icon={<Clock className="h-3 w-3 text-muted-foreground shrink-0" />}
+              className="tabular-nums"
+            />
+          )}
+          {c.deleted_at && (
+            <CopyChip
+              label="Excluído em"
+              value={formatDateTimeBR(c.deleted_at)}
+            />
+          )}
+        </div>
+      </div>
+
+      {/* Barra de ações rápidas (estilo padrão, sem Nome e sem Ficha) */}
+      <div className="flex items-center flex-wrap justify-end gap-1.5 shrink-0 pt-1.5 lg:pt-0 border-t border-border/40 lg:border-t-0">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          title={isMulti ? "Copiar comprovante individual" : "Copiar comprovante"}
+          onClick={(e) => {
+            e.stopPropagation();
+            void copiarComprovanteCliente(c, allClientes, true);
+          }}
+          className="h-7 px-2.5 text-xs gap-1"
+        >
+          <ClipboardCopy className="h-3.5 w-3.5" />
+          <span>Comprovante</span>
+        </Button>
+
+        {isMulti && (
           <Button
             type="button"
             size="sm"
             variant="outline"
-            title={hasColetivo ? "Copiar comprovante individual" : "Copiar comprovante"}
+            title={`Copiar comprovante coletivo (${contasVinculadas.length} contas)`}
             onClick={(e) => {
               e.stopPropagation();
-              void copiarComprovanteCliente(c, allClientes, true);
+              void copiarComprovanteCliente(c, allClientes, false);
             }}
             className="h-7 px-2.5 text-xs gap-1"
           >
             <ClipboardCopy className="h-3.5 w-3.5" />
-            <span>Comprovante</span>
+            <span>Coletivo ({contasVinculadas.length})</span>
           </Button>
+        )}
 
-          {hasColetivo && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              title={`Copiar comprovante coletivo (${contasAtivasVinculadas.length} contas ativas)`}
-              onClick={(e) => {
-                e.stopPropagation();
-                void copiarComprovanteCliente(c, allClientes, false);
-              }}
-              className="h-7 px-2.5 text-xs gap-1"
-            >
-              <ClipboardCopy className="h-3.5 w-3.5" />
-              <span>Coletivo ({contasAtivasVinculadas.length})</span>
-            </Button>
-          )}
-
-          {(creds.usuario || creds.senha || creds.mac || creds.device) && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              title="Copiar dados de acesso / credenciais"
-              onClick={(e) => {
-                e.stopPropagation();
-                void copiarCampoCliente(montarTextoCredenciais(c), "Credenciais");
-              }}
-              className="h-7 px-2.5 text-xs gap-1"
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Credenciais</span>
-            </Button>
-          )}
-
-          {c.telefone && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              title="Abrir WhatsApp"
-              onClick={(e) => {
-                e.stopPropagation();
-                window.open(whatsappLink(c.telefone), "_blank");
-              }}
-              className="h-7 px-2.5 text-xs gap-1"
-            >
-              <MessageCircle className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">WhatsApp</span>
-            </Button>
-          )}
-
+        {(creds.usuario || creds.senha || creds.mac || creds.device) && (
           <Button
             type="button"
             size="sm"
             variant="outline"
-            title="Ir para o cadastro do cliente"
+            title="Copiar dados de acesso / credenciais"
             onClick={(e) => {
               e.stopPropagation();
-              onNavigate(c, destino);
+              void copiarCampoCliente(montarTextoCredenciais(c), "Credenciais");
             }}
-            className="h-7 px-2.5 text-xs gap-1 font-semibold"
+            className="h-7 px-2.5 text-xs gap-1"
           >
-            <span>{actionText}</span>
-            <ArrowRight className="h-3.5 w-3.5" />
+            <KeyRound className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Credenciais</span>
           </Button>
-        </div>
+        )}
+
+        {c.telefone && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            title="Abrir WhatsApp"
+            onClick={(e) => {
+              e.stopPropagation();
+              window.open(whatsappLink(c.telefone), "_blank");
+            }}
+            className="h-7 px-2.5 text-xs gap-1"
+          >
+            <MessageCircle className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">WhatsApp</span>
+          </Button>
+        )}
+
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          title="Ir para o cadastro do cliente"
+          onClick={(e) => {
+            e.stopPropagation();
+            onNavigate();
+          }}
+          className="h-7 px-2.5 text-xs gap-1 font-semibold"
+        >
+          <span>{actionText}</span>
+          <ArrowRight className="h-3.5 w-3.5" />
+        </Button>
       </div>
-
-      {/* Quando há 2ª, 3ª, 4ª+ conta cadastrada, exibe todas em ordem de vencimento (menor -> maior) */}
-      {isMulti && (
-        <div className="rounded-lg border border-border/60 bg-background/45 divide-y divide-border/50">
-          {sortedContas.map(({ cliente: conta, destino: contaDest }, idx) => {
-            const valConta = getValidadeMeta(conta.data_vencimento);
-            const badgeConta = getClienteStatusBadge(conta, valConta.dias);
-            const normContaNome = normalizeSearchText(conta.nome).trim();
-            const showContaNome = normContaNome && normContaNome !== normHeaderNome;
-
-            return (
-              <div
-                key={conta.id ?? `${idx}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onNavigate(conta, resolveClickDestino(contaDest));
-                }}
-                title="Clique para abrir diretamente esta conta e ver todas as contas vinculadas"
-                className="px-2.5 py-1.5 flex items-center flex-wrap gap-1.5 hover:bg-sky-500/12 transition-colors cursor-pointer"
-              >
-                <span className="text-[10px] font-bold text-muted-foreground tabular-nums shrink-0 min-w-[24px]">
-                  {idx + 1}ª
-                </span>
-                {showContaNome && (
-                  <span className="text-xs font-semibold text-foreground truncate max-w-[180px]">
-                    {conta.nome}
-                  </span>
-                )}
-                <Badge variant="outline" className={cn("text-[10px] px-2 py-0 tracking-wide", badgeConta.color)}>
-                  {badgeConta.label}
-                </Badge>
-                {conta.servidor?.nome && (
-                  <CopyChip
-                    label="Servidor"
-                    value={conta.servidor.nome}
-                    icon={<Server className="h-3 w-3 text-muted-foreground shrink-0" />}
-                  />
-                )}
-                {conta.aplicativo && (
-                  <CopyChip
-                    label="App"
-                    value={conta.aplicativo}
-                    icon={<Tv className="h-3 w-3 text-muted-foreground shrink-0" />}
-                  />
-                )}
-                {conta.data_vencimento && (
-                  <CopyChip
-                    label="Vencimento"
-                    value={valConta.dataFormatada}
-                    copyValue={valConta.dataFormatada}
-                    icon={<Calendar className="h-3 w-3 text-muted-foreground shrink-0" />}
-                    className="tabular-nums"
-                  />
-                )}
-                {valConta.dias !== null && (
-                  <CopyChip
-                    label="Validade"
-                    value={valConta.validadeLabel}
-                    copyValue={valConta.validadeLabel}
-                    icon={<Clock className="h-3 w-3 text-muted-foreground shrink-0" />}
-                    className="tabular-nums"
-                  />
-                )}
-                {conta.deleted_at && (
-                  <CopyChip
-                    label="Excluído em"
-                    value={formatDateTimeBR(conta.deleted_at)}
-                  />
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
     </div>
   );
 }

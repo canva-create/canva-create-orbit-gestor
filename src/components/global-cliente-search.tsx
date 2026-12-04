@@ -27,21 +27,7 @@ import {
   Tv,
   X,
 } from "lucide-react";
-import {
-  agruparClientesPesquisa,
-  currencyBRL,
-  diasParaVencer,
-  encontrarTodasContasCliente,
-  formatDateBR,
-  formatDateTimeBR,
-  getClienteDestino,
-  maskPhoneBR,
-  matchesClienteSearch,
-  resolverDestinoClienteGrupo,
-  statusMeta,
-  whatsappLink,
-  type ClienteDestino,
-} from "@/lib/iptv";
+import { compareVencimentoAsc, currencyBRL, diasParaVencer, formatDateBR, formatDateTimeBR, getClienteDestino, maskPhoneBR, matchesClienteSearch, statusMeta, whatsappLink } from "@/lib/iptv";
 import { navigateToClienteDestino } from "@/components/universal-cliente-search-input";
 import {
   ClienteSearchResultRow,
@@ -133,18 +119,7 @@ export function GlobalClienteSearch() {
     return normalizeText(q).split(/\s+/).filter(Boolean);
   }, [q]);
 
-  const allSearchPool = useMemo(() => {
-    const map = new Map<string, any>();
-    (allClientes as any[]).forEach((c) => {
-      if (c?.id) map.set(c.id, c);
-    });
-    (searchData?.clientes ?? []).forEach((c: any) => {
-      if (c?.id && !map.has(c.id)) map.set(c.id, c);
-    });
-    return Array.from(map.values());
-  }, [allClientes, searchData?.clientes]);
-
-  // Busca em memória com remoção de acentos e multi-token (sem corte precoce antes da ordenação)
+  // Busca em memória com remoção de acentos e multi-token
   const inMemoryClientes = useMemo(() => {
     if (tokens.length === 0) return [];
     return (allClientes as any[]).filter((c) => matchesClienteSearch(c, q));
@@ -174,19 +149,24 @@ export function GlobalClienteSearch() {
     }).slice(0, 8);
   }, [allAtivacoes, tokens]);
 
-  // Agrupa resultados por cliente (sem duplicidade), inclui todas as contas e ordena por vencimento crescente
+  // Combina resultados locais (instantâneos) com eventuais retornos do servidor e ordena por vencimento
   const results = useMemo(() => {
     const map = new Map<string, any>();
     inMemoryClientes.forEach((c) => map.set(c.id, c));
     (searchData?.clientes ?? []).forEach((c: any) => {
       if (!map.has(c.id)) {
-        if (matchesClienteSearch(c, q)) {
+        const haystack = normalizeText(
+          [c.nome, c.telefone, c.mac, c.device, c.aplicativo, c.observacao, c.servidor?.nome]
+            .filter(Boolean)
+            .join(" "),
+        );
+        if (tokens.length === 0 || tokens.every((t) => haystack.includes(t))) {
           map.set(c.id, c);
         }
       }
     });
-    return agruparClientesPesquisa(Array.from(map.values()), allSearchPool, "todos").slice(0, 50);
-  }, [inMemoryClientes, searchData?.clientes, allSearchPool, q]);
+    return Array.from(map.values()).sort(compareVencimentoAsc).slice(0, 50);
+  }, [inMemoryClientes, searchData?.clientes, tokens]);
 
   const revResults = useMemo(() => {
     const map = new Map<string, any>();
@@ -296,9 +276,8 @@ export function GlobalClienteSearch() {
     return { label: dest.label, to: dest.to, destino: dest };
   }
 
-  function irParaCliente(c: any, destOverride?: ClienteDestino) {
-    const contas = encontrarTodasContasCliente(c, allSearchPool);
-    const dest = destOverride ?? resolverDestinoClienteGrupo(c, contas);
+  function irParaCliente(c: any) {
+    const dest = getClienteDestino(c);
     navigateToClienteDestino(navigate, c, dest);
     setQ("");
     setOpen(false);
@@ -366,24 +345,23 @@ export function GlobalClienteSearch() {
                     <div className="px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground bg-muted/80 sticky top-0 z-10 backdrop-blur-md flex items-center justify-between">
                       <span>Clientes ({results.length})</span>
                       <span className="text-[10px] lowercase text-muted-foreground/80 hidden sm:inline">
-                        clique em qualquer lugar do card para abrir o cadastro e todas as contas
+                        clique nos campos para copiar ou abra o cadastro
                       </span>
                     </div>
                   )}
-                  {results.map((group) => (
-                    <ClienteSearchResultRow
-                      key={group.key}
-                      cliente={group.primaryCliente}
-                      displayNome={group.displayNome}
-                      contas={group.contas}
-                      destino={group.destino}
-                      allClientes={allSearchPool}
-                      navigateLabel="Ir para aba"
-                      onNavigate={(targetCliente, targetDestino) =>
-                        irParaCliente(targetCliente ?? group.primaryCliente, targetDestino ?? group.destino)
-                      }
-                    />
-                  ))}
+                  {results.map((c) => {
+                    const dest = getClienteDestino(c);
+                    return (
+                      <ClienteSearchResultRow
+                        key={c.id}
+                        cliente={c}
+                        destino={dest}
+                        allClientes={allClientes}
+                        navigateLabel="Ir para aba"
+                        onNavigate={() => irParaCliente(c)}
+                      />
+                    );
+                  })}
 
                   {revResults.length > 0 && (
                     <div className="px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-muted-foreground bg-muted/80 sticky top-0 z-10 backdrop-blur-md">

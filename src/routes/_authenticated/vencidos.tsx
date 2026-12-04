@@ -701,12 +701,9 @@ function VencidosPage() {
             currentArea="vencidos"
             currentSubTab={tab}
             excluidos={excluidos as any[]}
-            onSelectLocal={(cliente, destino, contasGrupo) => {
+            onSelectLocal={(cliente, destino) => {
               const pool = [...(clientes as any[]), ...(excluidos as any[])];
-              const contas =
-                contasGrupo && contasGrupo.length > 0
-                  ? contasGrupo
-                  : encontrarTodasContasCliente(cliente, pool);
+              const contas = encontrarTodasContasCliente(cliente, pool);
               const baseQuery =
                 extrairNomeBaseCliente(String(cliente.nome ?? "")).base || cliente.nome || "";
               setQ(baseQuery);
@@ -751,47 +748,6 @@ function VencidosPage() {
           <DensityToggle value={density} onChange={setDensity} />
         </div>
       </Card>
-
-      {grupoClienteInfo && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-xs">
-          <span>
-            Exibindo <strong>{lista.length}</strong> conta(s) nesta aba para{" "}
-            <strong>{grupoClienteInfo.nomeBase}</strong> (em ordem de vencimento).
-            {grupoClienteInfo.ativasCount > 0 && (
-              <> Há também <strong>{grupoClienteInfo.ativasCount}</strong> conta(s) ativa(s).</>
-            )}
-          </span>
-          <div className="flex items-center gap-2">
-            {grupoClienteInfo.ativasCount > 0 && (
-              <Link
-                to="/clientes"
-                search={{
-                  q: grupoClienteInfo.nomeBase,
-                  clienteId: grupoClienteInfo.alvo.id,
-                  filtro: "todos_cadastros",
-                } as any}
-              >
-                <Button type="button" size="sm" variant="default" className="h-7 px-2.5 text-xs">
-                  Ver todas as {grupoClienteInfo.contas.length} contas
-                </Button>
-              </Link>
-            )}
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-7 px-2.5 text-xs"
-              onClick={() => {
-                setQ("");
-                setHighlightedId(null);
-                setPage(1);
-              }}
-            >
-              Mostrar todos
-            </Button>
-          </div>
-        </div>
-      )}
 
       <Card className="overflow-hidden">
         <div className={`overflow-x-auto ${densityClass(density)}`}>

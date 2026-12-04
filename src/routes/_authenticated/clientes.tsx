@@ -1318,11 +1318,8 @@ function ClientesPage() {
             setPage(1);
           }}
           currentArea="clientes"
-          onSelectLocal={(cliente, destino, contasGrupo) => {
-            const contas =
-              contasGrupo && contasGrupo.length > 0
-                ? contasGrupo
-                : encontrarTodasContasCliente(cliente, clientes as any[]);
+          onSelectLocal={(cliente, destino) => {
+            const contas = encontrarTodasContasCliente(cliente, clientes as any[]);
             const hasMixed = contas.some((a: any) => !isClienteAtivo(a));
             const baseQuery =
               extrairNomeBaseCliente(String(cliente.nome ?? "")).base || cliente.nome || "";
@@ -1385,29 +1382,6 @@ function ClientesPage() {
           </DropdownMenuContent>
         </DropdownMenu>
       </Card>
-
-      {grupoClienteInfo && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/10 px-3 py-2 text-xs">
-          <span>
-            Exibindo <strong>{filtered.length}</strong> conta(s) cadastrada(s) de{" "}
-            <strong>{grupoClienteInfo.nomeBase}</strong> em ordem de vencimento (do menor para o maior).
-          </span>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-7 px-2.5 text-xs"
-            onClick={() => {
-              setQ("");
-              setHighlightedId(null);
-              setFiltro("todos");
-              setPage(1);
-            }}
-          >
-            Mostrar todos os clientes
-          </Button>
-        </div>
-      )}
 
       <Card className="overflow-hidden">
         <div className={`overflow-x-auto ${densityClass(density)}`}>
