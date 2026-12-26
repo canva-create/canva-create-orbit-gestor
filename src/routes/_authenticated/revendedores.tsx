@@ -2624,8 +2624,40 @@ function RevendedorDialog({ open, onOpenChange, editing, servidores }: { open: b
       };
 
       if (isEdit) {
+        const oldQtd = Number(editing.creditos || 0);
+        const newQtd = Number(payload.creditos || 0);
+        const oldSrv = editing.servidor_id || null;
+        const newSrv = payload.servidor_id || null;
         const { error } = await supabase.from("revendedores").update(payload as any).eq("id", editing.id);
         if (error) throw error;
+
+        if (oldSrv === newSrv && newSrv && newQtd !== oldQtd) {
+          const diff = newQtd - oldQtd;
+          await registrarMovimentacaoCredito({
+            servidor_id: newSrv,
+            quantidade: -diff,
+            tipo: diff > 0 ? "venda_revendedor" : "ajuste_add",
+            motivo: `Edição revendedor ${payload.nome} (${oldQtd} → ${newQtd} créd)`,
+          });
+        } else if (oldSrv !== newSrv) {
+          if (oldSrv && oldQtd > 0) {
+            await registrarMovimentacaoCredito({
+              servidor_id: oldSrv,
+              quantidade: oldQtd,
+              tipo: "ajuste_add",
+              motivo: `Transferência revendedor ${payload.nome} (saída)`,
+            });
+          }
+          if (newSrv && newQtd > 0) {
+            await registrarMovimentacaoCredito({
+              servidor_id: newSrv,
+              quantidade: -newQtd,
+              tipo: "venda_revendedor",
+              motivo: `Transferência revendedor ${payload.nome} (entrada)`,
+            });
+          }
+        }
+
         const { antes, depois } = diffObjects(editing, payload);
         await logAudit({
           categoria: "revendedor",
@@ -2644,6 +2676,28 @@ function RevendedorDialog({ open, onOpenChange, editing, servidores }: { open: b
           user_id: user.id,
         } as any).select().single();
         if (error) throw error;
+
+        if (payload.servidor_id && payload.creditos > 0) {
+          await supabase.from("revendedores_movimentacoes").insert({
+            user_id: user.id,
+            revendedor_id: ins?.id ?? null,
+            servidor_id: payload.servidor_id,
+            tipo: "venda",
+            quantidade: payload.creditos,
+            valor_pago: payload.valor_venda,
+            custo: payload.custo,
+            lucro: payload.status_pagamento === "pago" ? payload.lucro : -payload.custo,
+            motivo: `Cadastro inicial (${payload.creditos} créd)${payload.status_pagamento === "pago" ? "" : " (DEVENDO)"}`,
+            status_pagamento: payload.status_pagamento,
+          } as any);
+          await registrarMovimentacaoCredito({
+            servidor_id: payload.servidor_id,
+            quantidade: -payload.creditos,
+            tipo: "venda_revendedor",
+            motivo: `Cadastro revendedor ${payload.nome} (${payload.creditos} créd)${payload.status_pagamento === "pago" ? "" : " (Devendo)"}`,
+          });
+        }
+
         await logAudit({
           categoria: "revendedor",
           acao: "criar",
@@ -2659,6 +2713,7 @@ function RevendedorDialog({ open, onOpenChange, editing, servidores }: { open: b
       await qc.invalidateQueries({ queryKey: ["revendedores"] });
       await qc.invalidateQueries({ queryKey: ["revendedores_movs"] });
       await qc.invalidateQueries({ queryKey: ["creditos_saldos"] });
+      await qc.invalidateQueries({ queryKey: ["creditos_movs"] });
       onOpenChange(false);
     } catch (e: any) {
       toast.error(e?.message || "Erro ao salvar revendedor");
@@ -2895,7 +2950,7 @@ function RenovarDialog({ open, onOpenChange, revendedor, saldos }: { open: boole
       }).eq("id", revendedor.id);
       if (upErr) throw upErr;
 
-      await supabase.from("revendedores_movimentacoes").insert({
+      const { error: movErr } = await supabase.from("revendedores_movimentacoes").insert({
         user_id: user.id,
         revendedor_id: revendedor.id,
         servidor_id: revendedor.servidor_id,
@@ -2907,12 +2962,13 @@ function RenovarDialog({ open, onOpenChange, revendedor, saldos }: { open: boole
         motivo: `Venda ${nQtd} créditos / ${dias} dias${pago ? "" : " (DEVENDO)"}`,
         status_pagamento: pago ? "pago" : "devendo",
       } as any);
+      if (movErr) throw movErr;
 
       // Deduct from server credit balance no mesmo instante
       await registrarMovimentacaoCredito({
         servidor_id: revendedor.servidor_id,
         quantidade: -nQtd,
-        tipo: "renovacao",
+        tipo: "venda_revendedor",
         motivo: `Venda p/ revendedor ${revendedor.nome}${pago ? "" : " (Devendo)"}`,
       });
 
@@ -3038,8 +3094,9 @@ function AjusteDialog({ open, onOpenChange, revendedor, saldos }: { open: boolea
       const user = (await supabase.auth.getUser()).data.user;
       if (!user) return;
       const novo = Math.max(0, Number(revendedor.creditos || 0) + n);
-      await supabase.from("revendedores").update({ creditos: novo }).eq("id", revendedor.id);
-      await supabase.from("revendedores_movimentacoes").insert({
+      const { error: revUpErr } = await supabase.from("revendedores").update({ creditos: novo }).eq("id", revendedor.id);
+      if (revUpErr) throw revUpErr;
+      const { error: revMovErr } = await supabase.from("revendedores_movimentacoes").insert({
         user_id: user.id,
         revendedor_id: revendedor.id,
         servidor_id: revendedor.servidor_id,
@@ -3047,6 +3104,7 @@ function AjusteDialog({ open, onOpenChange, revendedor, saldos }: { open: boolea
         quantidade: n,
         motivo: motivo || (n > 0 ? "Ajuste manual +" : "Ajuste manual -"),
       });
+      if (revMovErr) throw revMovErr;
       // Also reflect in server balance
       if (revendedor.servidor_id) {
         await registrarMovimentacaoCredito({

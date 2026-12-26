@@ -175,6 +175,7 @@ export type Database = {
       clientes: {
         Row: {
           aplicativo: string | null
+          codigo_cliente: string | null
           created_at: string
           custo_snapshot: number
           data_inicio: string
@@ -199,6 +200,7 @@ export type Database = {
         }
         Insert: {
           aplicativo?: string | null
+          codigo_cliente?: string | null
           created_at?: string
           custo_snapshot?: number
           data_inicio?: string
@@ -223,6 +225,7 @@ export type Database = {
         }
         Update: {
           aplicativo?: string | null
+          codigo_cliente?: string | null
           created_at?: string
           custo_snapshot?: number
           data_inicio?: string

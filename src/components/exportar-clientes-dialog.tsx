@@ -45,6 +45,7 @@ import { cn } from "@/lib/utils";
 
 const COLUNAS_EXPORT_PADRAO = [
   "Cliente",
+  "Código",
   "Telefone",
   "Servidor",
   "Data Início",
@@ -490,6 +491,7 @@ export function ExportarClientesDialog({
 
       return {
         Cliente: c.nome ?? "",
+        Código: c.codigo_cliente ?? "",
         Telefone: c.telefone ? maskPhoneBR(c.telefone) : "",
         Servidor: c.servidor?.nome ?? "",
         "Data Início": c.data_inicio ? formatDateBR(c.data_inicio) : "",
@@ -519,6 +521,7 @@ export function ExportarClientesDialog({
     const ws = XLSX.utils.json_to_sheet(rows, { header: COLUNAS_EXPORT_PADRAO });
     ws["!cols"] = [
       { wch: 28 }, // Cliente
+      { wch: 10 }, // Código
       { wch: 18 }, // Telefone
       { wch: 18 }, // Servidor
       { wch: 14 }, // Data Início

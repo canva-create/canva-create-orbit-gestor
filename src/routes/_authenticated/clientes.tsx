@@ -1,6 +1,7 @@
 import { ServidorCombobox, ServidorSelectItems, ServidorDropdownItems, ServidorSiteButton } from "@/lib/servidores-ui";
 import { zodValidator, fallback } from "@tanstack/zod-adapter";
 import { custoCliente, creditosPorDias, registrarMovimentacaoCredito } from "@/lib/creditos";
+import { atribuirCodigosEmLote } from "@/lib/codigo-cliente";
 import { z } from "zod";
 import { useEffect } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -68,6 +69,7 @@ import { logAudit } from "@/lib/audit";
 const DIAS_RAPIDOS = [1, 2, 30, 31, 90, 180, 365];
 
 const COLUNAS_TABELA = [
+  "Código",
   "Celular",
   "Servidor",
   "Início",
@@ -89,6 +91,7 @@ const COLUNAS_STORAGE_KEY = "clientes:colunas-visiveis";
 
 const COLUNAS_PADRAO = [
   "Cliente",
+  "Código",
   "Telefone",
   "Servidor",
   "Data Início",
@@ -503,18 +506,29 @@ function ClientesPage() {
       vencimento_anterior: c.data_vencimento,
       vencimento_novo: novo,
     });
+    let erroCreditoMsg: string | null = null;
     if (c.servidor_id && creditos > 0) {
-      await registrarMovimentacaoCredito({
-        servidor_id: c.servidor_id,
-        quantidade: -creditos,
-        tipo: "renovacao",
-        motivo: `Acréscimo ${dias}d — ${c.nome}`,
-        cliente_id: c.id,
-      });
+      try {
+        await registrarMovimentacaoCredito({
+          servidor_id: c.servidor_id,
+          quantidade: -creditos,
+          tipo: "renovacao",
+          motivo: `Acréscimo ${dias}d — ${c.nome}`,
+          cliente_id: c.id,
+        });
+      } catch (e: any) {
+        erroCreditoMsg = e?.message || "Erro ao debitar crédito";
+      }
     }
-    toast.success(`+${dias} dias`);
+    if (erroCreditoMsg) {
+      toast.warning(`+${dias} dias adicionados, mas falha ao descontar crédito: ${erroCreditoMsg}`);
+    } else {
+      toast.success(`+${dias} dias`);
+    }
     qc.invalidateQueries({ queryKey: ["clientes"] });
     qc.invalidateQueries({ queryKey: ["historico"] });
+    qc.invalidateQueries({ queryKey: ["creditos_saldos"] });
+    qc.invalidateQueries({ queryKey: ["creditos_movs"] });
     qc.invalidateQueries({ queryKey: ["clientes-devedores"] });
     qc.invalidateQueries({ queryKey: ["clientes-devedores-count"] });
   }
@@ -561,17 +575,26 @@ function ClientesPage() {
       status_pagamento: "pago"
     });
 
+    let erroCreditoMsg: string | null = null;
     if (c.servidor_id && creditos > 0) {
-      await registrarMovimentacaoCredito({
-        servidor_id: c.servidor_id,
-        quantidade: -creditos,
-        tipo: "renovacao",
-        motivo: `Renovação ${dias}d (Pago) — ${c.nome}`,
-        cliente_id: c.id,
-      });
+      try {
+        await registrarMovimentacaoCredito({
+          servidor_id: c.servidor_id,
+          quantidade: -creditos,
+          tipo: "renovacao",
+          motivo: `Renovação ${dias}d (Pago) — ${c.nome}`,
+          cliente_id: c.id,
+        });
+      } catch (e: any) {
+        erroCreditoMsg = e?.message || "Erro ao debitar crédito";
+      }
     }
 
-    toast.success("Renovação concluída!");
+    if (erroCreditoMsg) {
+      toast.warning(`Renovação concluída, mas falha ao descontar crédito: ${erroCreditoMsg}`);
+    } else {
+      toast.success("Renovação concluída!");
+    }
     await logAudit({ categoria: "renovacao", acao: "renovar", descricao: `Renovação rápida de "${c.nome}" (+${dias} dias / ${currencyBRL(valor)})`, entidade: "clientes", entidade_id: c.id, entidade_nome: c.nome, dados_anteriores: { data_vencimento: c.data_vencimento }, dados_novos: { data_vencimento: novo, valor_recebido: valor } });
     qc.invalidateQueries({ queryKey: ["clientes"] });
     qc.invalidateQueries({ queryKey: ["historico"] });
@@ -625,17 +648,26 @@ function ClientesPage() {
     });
 
     // Debita o crédito do servidor no mesmo instante
+    let erroCreditoMsg: string | null = null;
     if (c.servidor_id && creditos > 0) {
-      await registrarMovimentacaoCredito({
-        servidor_id: c.servidor_id,
-        quantidade: -creditos,
-        tipo: "renovacao",
-        motivo: `Renovação ${dias}d (Devendo) — ${c.nome}`,
-        cliente_id: c.id,
-      });
+      try {
+        await registrarMovimentacaoCredito({
+          servidor_id: c.servidor_id,
+          quantidade: -creditos,
+          tipo: "renovacao",
+          motivo: `Renovação ${dias}d (Devendo) — ${c.nome}`,
+          cliente_id: c.id,
+        });
+      } catch (e: any) {
+        erroCreditoMsg = e?.message || "Erro ao debitar crédito";
+      }
     }
 
-    toast.success(`+${dias} dias adicionados como devendo! Crédito e custo debitados.`);
+    if (erroCreditoMsg) {
+      toast.warning(`+${dias} dias adicionados como devendo, mas falha ao descontar crédito: ${erroCreditoMsg}`);
+    } else {
+      toast.success(`+${dias} dias adicionados como devendo! Crédito e custo debitados.`);
+    }
     await logAudit({ categoria: "renovacao", acao: "renovar", descricao: `Renovação rápida (Devendo) de "${c.nome}" (+${dias} dias / ${currencyBRL(valorPendente)})`, entidade: "clientes", entidade_id: c.id, entidade_nome: c.nome, dados_anteriores: { data_vencimento: c.data_vencimento }, dados_novos: { data_vencimento: novo, status_pagamento: "devendo" } });
     qc.invalidateQueries({ queryKey: ["clientes"] });
     qc.invalidateQueries({ queryKey: ["historico"] });
@@ -670,15 +702,20 @@ function ClientesPage() {
     const ids = contas.map((item) => item.id);
     const { data: ultimas } = await supabase
       .from("historico_renovacoes")
-      .select("created_at, vencimento_novo, dias_adicionados")
+      .select("cliente_id, created_at, vencimento_novo, dias_adicionados, status")
       .in("cliente_id", ids)
-      .order("created_at", { ascending: false })
-      .limit(1);
+      .order("created_at", { ascending: false });
 
-    const ultima = ultimas && ultimas.length > 0 ? ultimas[0] : null;
+    const ultimasPorConta = new Map<string, any>();
+    for (const row of ultimas ?? []) {
+      if ((row as any).status === "cancelada") continue;
+      if (row.cliente_id && !ultimasPorConta.has(row.cliente_id)) {
+        ultimasPorConta.set(row.cliente_id, row);
+      }
+    }
     const msg = contas.length > 1
-      ? comprovanteVencimentoMultiContasTextoFormatado(contas, ultima)
-      : comprovanteVencimentoTextoFormatado(c, ultima);
+      ? comprovanteVencimentoMultiContasTextoFormatado(contas, ultimasPorConta)
+      : comprovanteVencimentoTextoFormatado(c, ultimasPorConta.get(c.id) ?? null);
 
     navigator.clipboard.writeText(msg);
     if (contas.length > 1) {
@@ -693,15 +730,20 @@ function ClientesPage() {
     const ids = contas.map((item) => item.id);
     const { data: ultimas } = await supabase
       .from("historico_renovacoes")
-      .select("created_at, vencimento_novo, dias_adicionados")
+      .select("cliente_id, created_at, vencimento_novo, dias_adicionados, status")
       .in("cliente_id", ids)
-      .order("created_at", { ascending: false })
-      .limit(1);
+      .order("created_at", { ascending: false });
 
-    const ultima = ultimas && ultimas.length > 0 ? ultimas[0] : null;
+    const ultimasPorConta = new Map<string, any>();
+    for (const row of ultimas ?? []) {
+      if ((row as any).status === "cancelada") continue;
+      if (row.cliente_id && !ultimasPorConta.has(row.cliente_id)) {
+        ultimasPorConta.set(row.cliente_id, row);
+      }
+    }
     const msg = contas.length > 1
-      ? comprovanteVencimentoMultiContasTextoFormatado(contas, ultima)
-      : comprovanteVencimentoTextoFormatado(c, ultima);
+      ? comprovanteVencimentoMultiContasTextoFormatado(contas, ultimasPorConta)
+      : comprovanteVencimentoTextoFormatado(c, ultimasPorConta.get(c.id) ?? null);
 
     navigator.clipboard.writeText(msg);
     const tel = contas.find((item) => item.telefone)?.telefone || c.telefone;
@@ -947,6 +989,7 @@ function ClientesPage() {
       const custo = custoCliente(c, historico);
       return [
         c.nome ?? "",
+        c.codigo_cliente ?? "",
         c.telefone ? maskPhoneBR(c.telefone) : "",
         c.servidor?.nome ?? "",
         formatDateTimeBR(c.data_inicio),
@@ -1032,9 +1075,14 @@ function ClientesPage() {
   async function confirmImport(rows: NormalizedRow[]) {
     const user = (await supabase.auth.getUser()).data.user;
     if (!user) return;
-    const toPayload = (r: NormalizedRow) => ({
+    const codigosLote = atribuirCodigosEmLote(
+      rows.map((r) => ({ nome: r.nome || "Sem nome", telefone: r.telefone || "" })),
+      clientes as any[]
+    );
+    const toPayload = (r: NormalizedRow, idx: number, incluirCodigo = true) => ({
       user_id: user.id,
       nome: r.nome || "Sem nome",
+      ...(incluirCodigo ? { codigo_cliente: codigosLote[idx] } : {}),
       telefone: r.telefone || "",
       servidor_id: r.servidor_id,
       data_inicio: r.data_inicio ?? undefined,
@@ -1055,6 +1103,7 @@ function ClientesPage() {
     let done = 0;
     let ok = 0;
     let fail = 0;
+    let incluirCodigo = true;
     const failures: { nome: string; msg: string }[] = [];
 
     setImporting(true);
@@ -1065,8 +1114,17 @@ function ClientesPage() {
     try {
       for (let i = 0; i < rows.length; i += BATCH) {
         const chunkRows = rows.slice(i, i + BATCH);
-        const chunk = chunkRows.map(toPayload);
-        const { error } = await supabase.from("clientes").insert(chunk);
+        let chunk = chunkRows.map((r, j) => toPayload(r, i + j, incluirCodigo));
+        let { error } = await supabase.from("clientes").insert(chunk);
+        if (
+          error &&
+          incluirCodigo &&
+          (error.code === "PGRST204" || /codigo_cliente/i.test(error.message || ""))
+        ) {
+          incluirCodigo = false;
+          chunk = chunkRows.map((r, j) => toPayload(r, i + j, false));
+          ({ error } = await supabase.from("clientes").insert(chunk));
+        }
         if (!error) {
           ok += chunk.length;
           done += chunk.length;
@@ -1404,6 +1462,7 @@ function ClientesPage() {
                   </TableHead>
                 )}
                 <TableHead>Cliente</TableHead>
+                {showCol("Código") && <TableHead className="whitespace-nowrap">Código</TableHead>}
                 {showCol("Celular") && <TableHead className="whitespace-nowrap">Celular</TableHead>}
                 {showCol("Servidor") && <TableHead>Servidor</TableHead>}
                 {showCol("Início") && <TableHead>Início</TableHead>}
@@ -1469,6 +1528,11 @@ function ClientesPage() {
                         )}
                       </div>
                     </TableCell>
+                    {showCol("Código") && (
+                      <TableCell className="font-mono font-semibold text-primary whitespace-nowrap">
+                        <CopyableCell value={c.codigo_cliente ? String(c.codigo_cliente).toUpperCase() : null} />
+                      </TableCell>
+                    )}
                     {showCol("Celular") && <TableCell>
                       {c.telefone ? (
                         <DropdownMenu>

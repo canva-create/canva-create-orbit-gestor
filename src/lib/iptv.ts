@@ -332,6 +332,7 @@ export function matchesClienteSearch(c: any, query: string): boolean {
   const haystack = normalizeSearchText(
     [
       c?.nome,
+      c?.codigo_cliente,
       c?.telefone,
       phoneDigits,
       phoneFormatted,

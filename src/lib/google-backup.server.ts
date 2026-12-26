@@ -161,7 +161,7 @@ function paraMatriz(linhas: any[]): string[][] {
 
 /** Colunas da aba CLIENTES — mesma ordem da visualização de cadastros na dashboard. */
 export const COLUNAS_CLIENTES = [
-  "Cliente","Telefone","Servidor","Data Início","Vencimento","Status","Pagamento","Custo",
+  "Cliente","Código","Telefone","Servidor","Data Início","Vencimento","Status","Pagamento","Custo",
   "Valor Pago","Lucro","MAC","Device","Aplicativo","Observação","Categoria Servidor",
   "Dias p/ Vencer","Situação","Lembrete no dia","Lembrete 1 dia antes","Lembrete vencimento",
   "Lembrete após","Cadastrado em","Atualizado em","ID",
@@ -229,7 +229,7 @@ export function matrizClientes(dados: Record<string, any[]>): (string | number)[
     const custo = custoDoCliente(c, Number(s?.custo_mensal ?? c.custo_snapshot ?? 0), renovacoes);
     const d = diasParaVencer(c.data_vencimento);
     return [
-      c.nome ?? "", telefoneBR(c.telefone), s?.nome ?? "", dataBR(c.data_inicio, true), dataBR(c.data_vencimento),
+      c.nome ?? "", c.codigo_cliente ?? "", telefoneBR(c.telefone), s?.nome ?? "", dataBR(c.data_inicio, true), dataBR(c.data_vencimento),
       c.status ?? "", c.status_pagamento ?? "", custo, Number(c.valor_pago || 0),
       Number(c.valor_pago || 0) - custo, c.mac ?? "", c.device ?? "", c.aplicativo ?? "",
       c.observacao ?? "", s?.categoria ?? "", d ?? "",

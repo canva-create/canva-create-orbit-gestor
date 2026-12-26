@@ -262,7 +262,16 @@ export function renderFichaClienteCanvas(
   ctx.fillStyle = "#0f172a";
   ctx.font = "bold 15px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
   const nomeExibir = String(cliente?.nome || "Cliente sem nome");
+  const codCli = cliente?.codigo_cliente ? String(cliente.codigo_cliente).trim().toUpperCase() : "";
   ctx.fillText(nomeExibir, paddingX + 18, curY + 54);
+  if (codCli) {
+    ctx.save();
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#0284c7";
+    ctx.font = "bold 11.5px 'SF Mono', 'Courier New', monospace, sans-serif";
+    ctx.fillText(`CÓD: ${codCli}`, paddingX + cardW - 18, curY + 54);
+    ctx.restore();
+  }
 
   // Se completo, exibe sublinha com ID/Cadastro
   if (isCompleto) {

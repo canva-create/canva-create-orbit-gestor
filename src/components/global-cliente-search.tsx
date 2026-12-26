@@ -22,6 +22,7 @@ import {
   ClipboardCopy,
   MoreHorizontal,
   Copy,
+  Hash,
   KeyRound,
   Download,
   Tv,
@@ -66,9 +67,9 @@ async function searchGlobal(term: string) {
     const [cliRes, revRes, ativRes] = await Promise.all([
       supabase
         .from("clientes")
-        .select("id, nome, telefone, mac, device, aplicativo, data_vencimento, data_inicio, status, status_pagamento, valor_pago, observacao, servidor:servidores(id, nome)")
+        .select("id, nome, codigo_cliente, telefone, mac, device, aplicativo, data_vencimento, data_inicio, status, status_pagamento, valor_pago, observacao, servidor:servidores(id, nome)")
         .is("deleted_at", null)
-        .or(`nome.ilike.%${searchToken}%,telefone.ilike.%${searchToken}%,mac.ilike.%${searchToken}%,device.ilike.%${searchToken}%,aplicativo.ilike.%${searchToken}%,observacao.ilike.%${searchToken}%`)
+        .or(`nome.ilike.%${searchToken}%,codigo_cliente.ilike.%${searchToken}%,telefone.ilike.%${searchToken}%,mac.ilike.%${searchToken}%,device.ilike.%${searchToken}%,aplicativo.ilike.%${searchToken}%,observacao.ilike.%${searchToken}%`)
         .limit(20),
       supabase
         .from("revendedores")
@@ -156,7 +157,7 @@ export function GlobalClienteSearch() {
     (searchData?.clientes ?? []).forEach((c: any) => {
       if (!map.has(c.id)) {
         const haystack = normalizeText(
-          [c.nome, c.telefone, c.mac, c.device, c.aplicativo, c.observacao, c.servidor?.nome]
+          [c.nome, c.codigo_cliente, c.telefone, c.mac, c.device, c.aplicativo, c.observacao, c.servidor?.nome]
             .filter(Boolean)
             .join(" "),
         );
@@ -445,7 +446,7 @@ export function GlobalClienteSearch() {
         <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
         <Input
           type="search"
-          placeholder="Buscar por nome, telefone, MAC, aparelho..."
+          placeholder="Buscar por nome, código, telefone, MAC, aparelho..."
           value={q}
           onFocus={() => {
             if (q.trim().length > 0) setOpen(true);
@@ -516,6 +517,9 @@ export function GlobalClienteSearch() {
                 <ClienteValidadeBanner cliente={selected} variant="hero" />
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-sm">
+                  {selected.codigo_cliente && (
+                    <Info icon={Hash} label="Código do cliente" value={String(selected.codigo_cliente).toUpperCase()} copyValue={String(selected.codigo_cliente).toUpperCase()} />
+                  )}
                   <Info icon={Phone} label="Telefone" value={selected.telefone ? maskPhoneBR(selected.telefone) : "-"} copyValue={selected.telefone} />
                   <Info icon={Server} label="Servidor" value={selected.servidor?.nome || "-"} copyValue={selected.servidor?.nome} />
                   <Info icon={Tv} label="Aplicativo" value={selected.aplicativo || "-"} copyValue={selected.aplicativo} />

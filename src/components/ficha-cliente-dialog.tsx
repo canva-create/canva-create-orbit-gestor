@@ -89,6 +89,16 @@ export function FichaClienteDialog({ open, onOpenChange, cliente, historico }: P
   const clienteRows: [string, React.ReactNode][] = cliente
     ? [
         ["Nome", String(cliente.nome ?? "-")],
+        [
+          "Código do Cliente",
+          cliente.codigo_cliente ? (
+            <span className="font-mono font-bold tracking-wider text-primary">
+              {String(cliente.codigo_cliente).toUpperCase()}
+            </span>
+          ) : (
+            "-"
+          ),
+        ],
         ["Telefone", cliente.telefone ? maskPhoneBR(cliente.telefone) : "-"],
         ["MAC", cliente.mac || "-"],
         ["Device", cliente.device || "-"],

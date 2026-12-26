@@ -6,6 +6,7 @@ import {
   ClipboardCopy,
   Clock,
   Copy,
+  Hash,
   KeyRound,
   MessageCircle,
   Server,
@@ -136,16 +137,24 @@ export async function copiarComprovanteCliente(
 ) {
   const contas = forceSingle ? [c] : encontrarContasVinculadas(c, allClientes);
   const ids = contas.map((item) => item.id).filter(Boolean);
+  let ultimasPorConta: Map<string, any> | null = null;
   let ultima: any = null;
   if (ids.length > 0) {
     try {
       const { data } = await supabase
         .from("historico_renovacoes")
-        .select("created_at, vencimento_novo, dias_adicionados")
+        .select("cliente_id, created_at, vencimento_novo, dias_adicionados, status")
         .in("cliente_id", ids)
-        .order("created_at", { ascending: false })
-        .limit(1);
-      ultima = data && data.length > 0 ? data[0] : null;
+        .order("created_at", { ascending: false });
+      const map = new Map<string, any>();
+      for (const row of data ?? []) {
+        if ((row as any).status === "cancelada") continue;
+        if (row.cliente_id && !map.has(row.cliente_id)) {
+          map.set(row.cliente_id, row);
+        }
+      }
+      ultimasPorConta = map;
+      ultima = map.get(c.id) ?? (map.size > 0 ? Array.from(map.values())[0] : null);
     } catch {
       // ignora erro de rede ao buscar último horário
     }
@@ -153,8 +162,8 @@ export async function copiarComprovanteCliente(
 
   const msg =
     contas.length > 1
-      ? comprovanteVencimentoMultiContasTextoFormatado(contas, ultima)
-      : comprovanteVencimentoTextoFormatado(c, ultima);
+      ? comprovanteVencimentoMultiContasTextoFormatado(contas, ultimasPorConta ?? ultima)
+      : comprovanteVencimentoTextoFormatado(c, ultimasPorConta?.get(c.id) ?? ultima);
 
   try {
     await navigator.clipboard.writeText(msg);
@@ -543,8 +552,16 @@ export function ClienteSearchResultRow({
           </Badge>
         </div>
 
-        {/* Linha 2: Resumo compacto padrão (Servidor, App, Vencimento, Validade) */}
+        {/* Linha 2: Resumo compacto padrão (Código, Servidor, App, Vencimento, Validade) */}
         <div className="flex items-center flex-wrap gap-1.5">
+          {c.codigo_cliente && (
+            <CopyChip
+              label="Código"
+              value={String(c.codigo_cliente).toUpperCase()}
+              icon={<Hash className="h-3 w-3 text-primary shrink-0" />}
+              className="font-mono"
+            />
+          )}
           {c.servidor?.nome && (
             <CopyChip
               label="Servidor"

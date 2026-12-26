@@ -15,34 +15,68 @@ export async function registrarMovimentacaoCredito(args: {
   compra_id?: string | null;
 }) {
   const user = (await supabase.auth.getUser()).data.user;
-  if (!user || !args.servidor_id || !args.quantidade) return;
+  if (!user) throw new Error("Usuário não autenticado ao registrar movimentação de crédito.");
+  if (!args.servidor_id) {
+    console.warn("registrarMovimentacaoCredito ignorado: servidor_id ausente", args);
+    return;
+  }
+  if (!args.quantidade) return;
 
-  // Garante compatibilidade estrita com o ENUM credito_mov_tipo do PostgreSQL:
-  // "compra" | "ativacao" | "renovacao" | "ajuste_add" | "ajuste_rem"
-  let dbTipo = args.tipo as any;
-  if (dbTipo === "venda_revendedor" || dbTipo === "transferencia") {
-    dbTipo = args.quantidade < 0 ? "renovacao" : "compra";
+  const isEnumError = (err: any) =>
+    err?.code === "22P02" && /enum/i.test(String(err?.message ?? ""));
+  const isIntError = (err: any) =>
+    err?.code === "22P02" && /integer/i.test(String(err?.message ?? ""));
+
+  const toFallbackTipo = (t: CreditoMovTipo, qtd: number) =>
+    t === "venda_revendedor" || t === "transferencia"
+      ? qtd < 0
+        ? "renovacao"
+        : "compra"
+      : t;
+
+  const toFallbackInt = (qtdRaw: number) =>
+    Number.isInteger(qtdRaw)
+      ? qtdRaw
+      : qtdRaw < 0
+      ? -Math.max(1, Math.round(Math.abs(qtdRaw)))
+      : Math.max(1, Math.round(qtdRaw));
+
+  let dbTipo: any = args.tipo;
+  let dbQtd = args.quantidade;
+
+  const attemptInsert = async (tipo: any, quantidade: number) =>
+    supabase.from("creditos_movimentacoes").insert({
+      user_id: user.id,
+      servidor_id: args.servidor_id,
+      quantidade,
+      tipo,
+      motivo: args.motivo ?? null,
+      cliente_id: args.cliente_id ?? null,
+      compra_id: args.compra_id ?? null,
+    });
+
+  let { error } = await attemptInsert(dbTipo, dbQtd);
+
+  if (error && (isEnumError(error) || isIntError(error))) {
+    if (isEnumError(error)) dbTipo = toFallbackTipo(args.tipo, args.quantidade);
+    if (isIntError(error)) dbQtd = toFallbackInt(args.quantidade);
+    const retry = await attemptInsert(dbTipo, dbQtd);
+    error = retry.error;
   }
 
-  // Garante que a quantidade seja sempre inteira para a coluna INTEGER do banco
-  const qtdRaw = args.quantidade;
-  const qtdInt = Number.isInteger(qtdRaw)
-    ? qtdRaw
-    : qtdRaw < 0
-    ? -Math.max(1, Math.round(Math.abs(qtdRaw)))
-    : Math.max(1, Math.round(qtdRaw));
+  // Caso o primeiro erro tenha sido enum e o segundo integer (ou vice-versa)
+  if (error && (isEnumError(error) || isIntError(error))) {
+    const nextTipo = isEnumError(error) ? toFallbackTipo(args.tipo, args.quantidade) : dbTipo;
+    const nextQtd = isIntError(error) ? toFallbackInt(args.quantidade) : dbQtd;
+    if (nextTipo !== dbTipo || nextQtd !== dbQtd) {
+      const retry2 = await attemptInsert(nextTipo, nextQtd);
+      error = retry2.error;
+    }
+  }
 
-  const { error } = await supabase.from("creditos_movimentacoes").insert({
-    user_id: user.id,
-    servidor_id: args.servidor_id,
-    quantidade: qtdInt,
-    tipo: dbTipo,
-    motivo: args.motivo ?? null,
-    cliente_id: args.cliente_id ?? null,
-    compra_id: args.compra_id ?? null,
-  });
   if (error) {
     console.error("Erro ao registrar movimentação de crédito:", error);
+    throw error;
   }
 }
 

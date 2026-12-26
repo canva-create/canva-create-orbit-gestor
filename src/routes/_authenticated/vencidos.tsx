@@ -310,16 +310,25 @@ function VencidosPage() {
       user_id: user.id, cliente_id: c.id, dias_adicionados: dias, valor_recebido: 0,
       custo, lucro: -custo, vencimento_anterior: c.data_vencimento, vencimento_novo: novo,
     });
+    let erroCreditoMsg: string | null = null;
     if (c.servidor_id && creditos > 0) {
-      await registrarMovimentacaoCredito({
-        servidor_id: c.servidor_id,
-        quantidade: -creditos,
-        tipo: "renovacao",
-        motivo: `Acréscimo ${dias}d — ${c.nome}`,
-        cliente_id: c.id,
-      });
+      try {
+        await registrarMovimentacaoCredito({
+          servidor_id: c.servidor_id,
+          quantidade: -creditos,
+          tipo: "renovacao",
+          motivo: `Acréscimo ${dias}d — ${c.nome}`,
+          cliente_id: c.id,
+        });
+      } catch (e: any) {
+        erroCreditoMsg = e?.message || "verifique Gestão de Créditos";
+      }
     }
-    toast.success(`+${dias} dias`);
+    if (erroCreditoMsg) {
+      toast.warning(`+${dias} dias adicionados, mas houve falha ao debitar crédito: ${erroCreditoMsg}`);
+    } else {
+      toast.success(`+${dias} dias`);
+    }
     qc.invalidateQueries({ queryKey: ["clientes"] });
     qc.invalidateQueries({ queryKey: ["historico"] });
     qc.invalidateQueries({ queryKey: ["creditos_saldos"] });
@@ -360,17 +369,26 @@ function VencidosPage() {
       status_pagamento: "pago",
     });
 
+    let erroCreditoMsg: string | null = null;
     if (c.servidor_id && creditos > 0) {
-      await registrarMovimentacaoCredito({
-        servidor_id: c.servidor_id,
-        quantidade: -creditos,
-        tipo: "renovacao",
-        motivo: `Renovação ${dias}d (Pago) — ${c.nome}`,
-        cliente_id: c.id,
-      });
+      try {
+        await registrarMovimentacaoCredito({
+          servidor_id: c.servidor_id,
+          quantidade: -creditos,
+          tipo: "renovacao",
+          motivo: `Renovação ${dias}d (Pago) — ${c.nome}`,
+          cliente_id: c.id,
+        });
+      } catch (e: any) {
+        erroCreditoMsg = e?.message || "verifique Gestão de Créditos";
+      }
     }
 
-    toast.success("Renovado!");
+    if (erroCreditoMsg) {
+      toast.warning(`Renovado, mas houve falha ao debitar crédito: ${erroCreditoMsg}`);
+    } else {
+      toast.success("Renovado!");
+    }
     await logAudit({ categoria: "renovacao", acao: "renovar", descricao: `Renovação rápida de "${c.nome}" (+${dias} dias / ${currencyBRL(valor)})`, entidade: "clientes", entidade_id: c.id, entidade_nome: c.nome, dados_anteriores: { data_vencimento: c.data_vencimento }, dados_novos: { data_vencimento: novo, valor_recebido: valor } });
     qc.invalidateQueries({ queryKey: ["clientes"] });
     qc.invalidateQueries({ queryKey: ["historico"] });

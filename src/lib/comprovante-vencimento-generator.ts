@@ -6,7 +6,7 @@ import {
   downloadBlob,
   FRASE_RODOLFO_TV,
 } from "./comprovante-ativacao-generator";
-import { currencyBRL, diasParaVencer, extrairNomeBaseCliente, maskPhoneBR } from "./iptv";
+import { cleanPhoneForLinking, currencyBRL, diasParaVencer, extrairNomeBaseCliente, maskPhoneBR } from "./iptv";
 import { drawRodolfoTVEmblem } from "./rodolfo-tv-emblem";
 
 export { extrairNomeBaseCliente };
@@ -55,8 +55,7 @@ export function encontrarContasVinculadas(
     return [cliente];
   }
 
-  const cleanPhone = (p: any) => String(p || "").replace(/\D/g, "");
-  const cPhone = cleanPhone(cliente.telefone || cliente.celular || cliente.whatsapp);
+  const cPhone = cleanPhoneForLinking(cliente.telefone || cliente.celular || cliente.whatsapp);
   const { base: cBase } = extrairNomeBaseCliente(cliente.nome || "");
   const cNormBase = cBase.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
@@ -66,7 +65,7 @@ export function encontrarContasVinculadas(
     if (apenasAtivas && !isContaAtiva(outro)) return false;
 
     // 1. Vinculação por Telefone (Prioridade Máxima — vincula todas as contas com o mesmo telefone)
-    const oPhone = cleanPhone(outro.telefone || outro.celular || outro.whatsapp);
+    const oPhone = cleanPhoneForLinking(outro.telefone || outro.celular || outro.whatsapp);
     if (cPhone.length >= 8 && oPhone.length >= 8) {
       return cPhone === oPhone;
     }
@@ -619,25 +618,25 @@ export function extrairHorarioFormatado(dateObjOrIso?: any): string {
 }
 
 /**
- * Formata as linhas de uma conta individual com emojis e variáveis estilizadas
- * Padrão em blocos:
- * 1. Dados do cliente (Conta + Contato)
+ * Formata as linhas de uma conta individual no padrão Rodolfo TV:
+ * 1. Número da conta, nome, contato e código único do cliente
  * 2. Aplicativo utilizado (+ MAC / Device se houver)
  * 3. Credenciais de acesso (Usuário e Senha, caso existam)
- * 4. Vencimento (data às horário) e Validade (dias restantes)
+ * 4. Renovação, Vencimento, Horário e Validade
  */
 export function formatarBlocoConta(
   c: any,
   index: number,
   _isMulti: boolean = false,
   ultimaRenovacaoConta?: any,
-  contatoFallback?: string
+  contatoFallback?: string,
+  codigoFallback?: string
 ): string[] {
   const emoji = getNumeroEmoji(index);
   const nomeConta = c.nome ? c.nome.trim() : `Conta ${index}`;
-  const rotuloConta = `${emoji} _CONTA ${index}:_ *${nomeConta}*`;
+  const rotuloConta = `${emoji} CONTA ${index}: ${nomeConta}`;
 
-  // 1ª base de informações: dados do cliente
+  // 1ª base de informações: dados do cliente (conta, contato, código único)
   const blocoCliente: string[] = [rotuloConta];
   const contatoRaw = (
     c.telefone ||
@@ -648,39 +647,44 @@ export function formatarBlocoConta(
   ).toString();
   const contatoFmt = contatoRaw.replace(/\D/g, "") ? maskPhoneBR(contatoRaw) : null;
   if (contatoFmt) {
-    blocoCliente.push(`📱 _CONTATO:_ ${contatoFmt}`);
+    blocoCliente.push(`📱 CONTATO: ${contatoFmt}`);
+  }
+  const codigoRaw = String(c.codigo_cliente || codigoFallback || "").trim().toUpperCase();
+  if (codigoRaw) {
+    blocoCliente.push(`🆔 CÓDIGO DO CLIENTE: ${codigoRaw}`);
   }
 
   // 2ª base de informações: aplicativo e identificador do dispositivo (MAC / Device)
   const blocoAplicativo: string[] = [];
   const app = c.aplicativo;
   if (app && app !== "-") {
-    blocoAplicativo.push(`📺 _APLICATIVO:_ *${app.trim()}*`);
+    blocoAplicativo.push(`📺 APLICATIVO: ${app.trim()}`);
   }
 
   const creds = getClientCredentials(c);
   if (creds.mac) {
-    blocoAplicativo.push(`🔗 _MAC:_ _*${creds.mac.trim()}*_`);
+    blocoAplicativo.push(`🔗 MAC: ${creds.mac.trim()}`);
   }
   if (creds.device) {
-    blocoAplicativo.push(`📱 _DEVICE:_ _*${creds.device.trim()}*_`);
+    blocoAplicativo.push(`📱 DEVICE: ${creds.device.trim()}`);
   }
 
   // 3ª base de informações: usuário e senha (somente caso existam)
   const blocoCredenciais: string[] = [];
   if (creds.usuario) {
-    blocoCredenciais.push(`👤 _USUÁRIO:_ _*${creds.usuario.trim()}*_`);
+    blocoCredenciais.push(`👤 USUÁRIO: ${creds.usuario.trim()}`);
   }
   if (creds.senha) {
-    blocoCredenciais.push(`🔑 _SENHA:_ _*${creds.senha.trim()}*_`);
+    blocoCredenciais.push(`🔑 SENHA: ${creds.senha.trim()}`);
   }
 
-  // Base final: vencimento com data e horário + validade (dias restantes)
+  // Base final: data da renovação, vencimento, horário e validade (dias restantes)
   const blocoVencimento: string[] = [];
   const timeRef = ultimaRenovacaoConta?.created_at || c.updated_at || c.created_at;
+  const dataRenov = timeRef ? formatDateBR(timeRef) : null;
   const horario = extrairHorarioFormatado(timeRef);
 
-  const vencISO = c.data_vencimento;
+  const vencISO = c.data_vencimento || ultimaRenovacaoConta?.vencimento_novo;
   if (vencISO) {
     const dataVenc = formatDateBR(vencISO);
     const dias = diasParaVencer(vencISO);
@@ -695,8 +699,12 @@ export function formatarBlocoConta(
         ? `1 dia`
         : `${dias} dias`;
 
-    blocoVencimento.push(`📅 _VENCIMENTO:_ *${dataVenc} às ${horario}*`);
-    blocoVencimento.push(`⌛ _VALIDADE:_ *${diasTxt}*`);
+    if (dataRenov) {
+      blocoVencimento.push(`🗓️ RENOVAÇÃO: ${dataRenov}`);
+    }
+    blocoVencimento.push(`📅 VENCIMENTO: ${dataVenc}`);
+    blocoVencimento.push(`🕗 HORÁRIO: ${horario}`);
+    blocoVencimento.push(`⌛ VALIDADE: ${diasTxt}`);
   }
 
   const blocos = [blocoCliente, blocoAplicativo, blocoCredenciais, blocoVencimento].filter(
@@ -720,27 +728,46 @@ export function comprovanteVencimentoTextoFormatado(
   ultimaRenovacao?: any
 ): string {
   const lines = [
-    `✅ *COMPROVANTE DE RENOVAÇÃO*`,
+    `✅ COMPROVANTE DE RENOVAÇÃO`,
     ``,
     ...formatarBlocoConta(cliente, 1, false, ultimaRenovacao),
+    ``,
+    `📺 RODOLFO TV`,
   ];
 
   return lines.join("\n");
 }
 
 /**
- * Retorna o comprovante de renovação coletivo unificado para múltiplas contas vinculadas ao mesmo telefone.
+ * Retorna o comprovante de renovação coletivo unificado para múltiplas contas vinculadas ao mesmo cliente.
+ * Aceita uma única renovação ou um Map/Record indexado por cliente_id para usar a data/horário de cada conta.
  */
 export function comprovanteVencimentoMultiContasTextoFormatado(
   contas: any[],
   ultimaRenovacao?: any
 ): string {
   if (!contas || contas.length === 0) return "";
+
+  const getRenovConta = (clienteId?: string) => {
+    if (!ultimaRenovacao) return null;
+    if (ultimaRenovacao instanceof Map) {
+      return clienteId ? ultimaRenovacao.get(clienteId) ?? null : null;
+    }
+    if (
+      typeof ultimaRenovacao === "object" &&
+      !("created_at" in ultimaRenovacao) &&
+      !("vencimento_novo" in ultimaRenovacao)
+    ) {
+      return clienteId ? (ultimaRenovacao as Record<string, any>)[clienteId] ?? null : null;
+    }
+    return ultimaRenovacao;
+  };
+
   if (contas.length === 1) {
-    return comprovanteVencimentoTextoFormatado(contas[0], ultimaRenovacao);
+    return comprovanteVencimentoTextoFormatado(contas[0], getRenovConta(contas[0]?.id));
   }
 
-  // Contato fallback caso alguma conta não tenha telefone próprio no cadastro
+  // Contato e código fallback caso alguma conta não tenha telefone/código próprio no cadastro
   const contatoPrincipal = (
     contas.find((c) => c.telefone || c.celular || c.whatsapp)?.telefone ||
     contas[0]?.telefone ||
@@ -748,9 +775,14 @@ export function comprovanteVencimentoMultiContasTextoFormatado(
     contas[0]?.whatsapp ||
     ""
   ).toString();
+  const codigoPrincipal = String(
+    contas.find((c) => String(c?.codigo_cliente ?? "").trim())?.codigo_cliente || ""
+  )
+    .trim()
+    .toUpperCase();
 
   const lines = [
-    `✅ *COMPROVANTE DE RENOVAÇÃO*`,
+    `✅ COMPROVANTE DE RENOVAÇÃO`,
     ``,
   ];
 
@@ -761,8 +793,20 @@ export function comprovanteVencimentoMultiContasTextoFormatado(
       lines.push(`────────────────────`);
       lines.push(``);
     }
-    lines.push(...formatarBlocoConta(c, idx + 1, true, ultimaRenovacao, contatoPrincipal));
+    lines.push(
+      ...formatarBlocoConta(
+        c,
+        idx + 1,
+        true,
+        getRenovConta(c?.id),
+        contatoPrincipal,
+        codigoPrincipal
+      )
+    );
   });
+
+  lines.push(``);
+  lines.push(`📺 RODOLFO TV`);
 
   return lines.join("\n");
 }

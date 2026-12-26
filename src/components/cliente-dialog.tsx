@@ -9,11 +9,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
-import { CalendarIcon, Loader2 } from "lucide-react";
+import { CalendarIcon, Copy, Hash, Loader2 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { addDaysISO, currencyBRL, diasParaVencer, formatDateBR, getFaixaPrecoEsperada, maskMAC, maskPhoneBR, parseDateOnly, toISODate } from "@/lib/iptv";
 import { registrarMovimentacaoCredito } from "@/lib/creditos";
+import { resolverCodigoCliente } from "@/lib/codigo-cliente";
 import { logAudit, diffObjects } from "@/lib/audit";
 import { cn } from "@/lib/utils";
 import { ServidorCombobox, ServidorSelectItems, ServidorSiteButton } from "@/lib/servidores-ui";
@@ -320,8 +321,9 @@ export function ClienteDialog({
               dados_anteriores: { servidor_id: editing.servidor_id },
               dados_novos: { servidor_id: sanitizedServidorId },
             });
-          } catch (e) {
+          } catch (e: any) {
             console.warn("Falha ao registrar transferência de crédito:", e);
+            toast.warning(`Cliente atualizado, mas houve falha ao debitar crédito de transferência: ${e?.message || "verifique Gestão de Créditos"}`);
           }
         }
 
@@ -333,11 +335,48 @@ export function ClienteDialog({
           return;
         }
 
-        const { data: inserted, error: insertErr } = await supabase
+        // Herda codigo_cliente de conta vinculada (mesmo telefone ou nome base sem conflito) ou gera um único
+        let todosClientesPool: any[] = [];
+        const cachedAtivos = qc.getQueryData<any[]>(["clientes"]) ?? [];
+        const cachedExcluidos = qc.getQueryData<any[]>(["clientes-excluidos"]) ?? qc.getQueryData<any[]>(["clientes_excluidos"]) ?? [];
+        todosClientesPool = [...cachedAtivos, ...cachedExcluidos];
+        if (todosClientesPool.length === 0) {
+          try {
+            const { data: poolData } = await supabase
+              .from("clientes")
+              .select("id, nome, telefone, codigo_cliente");
+            todosClientesPool = poolData ?? [];
+          } catch {
+            // mantém fallback caso coluna ainda não exista no banco
+          }
+        }
+        const codigoGerado = resolverCodigoCliente(
+          { nome: form.nome.trim(), telefone: form.telefone?.trim() || null },
+          todosClientesPool
+        );
+
+        let { data: inserted, error: insertErr } = await supabase
           .from("clientes")
-          .insert({ ...payload, user_id: userId })
+          .insert({ ...payload, codigo_cliente: codigoGerado, user_id: userId })
           .select("id")
           .single();
+
+        // Fallback resiliente caso a migração da coluna codigo_cliente ainda não tenha sido aplicada no Supabase
+        if (
+          insertErr &&
+          (insertErr.code === "PGRST204" || /codigo_cliente/i.test(insertErr.message || ""))
+        ) {
+          const retry = await supabase
+            .from("clientes")
+            .insert({ ...payload, user_id: userId })
+            .select("id")
+            .single();
+          inserted = retry.data;
+          insertErr = retry.error;
+          if (!insertErr) {
+            toast.warning("Cliente salvo sem código: execute a migração SQL de codigo_cliente no Supabase.");
+          }
+        }
 
         if (insertErr) {
           console.error("Erro ao cadastrar cliente no Supabase:", insertErr);
@@ -388,8 +427,9 @@ export function ClienteDialog({
               motivo: `Ativação do cliente ${form.nome.trim()}`,
               cliente_id: inserted.id,
             });
-          } catch (e) {
+          } catch (e: any) {
             console.warn("Falha ao debitar crédito de ativação:", e);
+            toast.warning(`Cliente cadastrado, mas houve falha ao debitar crédito de ativação: ${e?.message || "verifique Gestão de Créditos"}`);
           }
         }
 
@@ -422,8 +462,23 @@ export function ClienteDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[90vh] flex flex-col p-0 overflow-hidden">
         <DialogHeader className="p-4 sm:p-5 pb-3 border-b shrink-0">
-          <DialogTitle className="text-base font-bold flex items-center gap-2">
-            {editing ? "Editar cliente" : "Novo cliente"}
+          <DialogTitle className="text-base font-bold flex items-center justify-between gap-2 pr-6">
+            <span>{editing ? "Editar cliente" : "Novo cliente"}</span>
+            {editing?.codigo_cliente && (
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(String(editing.codigo_cliente).toUpperCase());
+                  toast.success("Código do cliente copiado!");
+                }}
+                title="Copiar código único do cliente"
+                className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-mono font-bold text-primary hover:bg-primary/20 transition-colors cursor-pointer"
+              >
+                <Hash className="h-3 w-3" />
+                <span>{String(editing.codigo_cliente).toUpperCase()}</span>
+                <Copy className="h-3 w-3 opacity-75" />
+              </button>
+            )}
           </DialogTitle>
         </DialogHeader>
 
