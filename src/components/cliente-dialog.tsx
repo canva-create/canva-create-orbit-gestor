@@ -17,8 +17,11 @@ import { registrarMovimentacaoCredito } from "@/lib/creditos";
 import { resolverCodigoCliente } from "@/lib/codigo-cliente";
 import { logAudit, diffObjects } from "@/lib/audit";
 import { cn } from "@/lib/utils";
-import { ServidorCombobox, ServidorSelectItems, ServidorSiteButton } from "@/lib/servidores-ui";
+import { ServidorCombobox, ServidorSiteButton } from "@/lib/servidores-ui";
 import { getClientCredentials } from "@/lib/comprovante-vencimento-generator";
+
+const WHITE_CALENDAR_INPUT_CLASS =
+  "[&::-webkit-calendar-picker-indicator]:brightness-0 [&::-webkit-calendar-picker-indicator]:invert [&::-webkit-calendar-picker-indicator]:opacity-100 [&::-webkit-calendar-picker-indicator]:cursor-pointer";
 type Servidor = { id: string; nome: string; custo_mensal: number; categoria: string | null; url?: string | null; url2?: string | null; url3?: string | null; painel_unitv?: string | null };
 
 export function ClienteDialog({
@@ -216,12 +219,51 @@ export function ClienteDialog({
         lembrete_apos: !!form.lembrete_apos,
       };
 
+      const obterPoolClientesCodigo = async (): Promise<any[]> => {
+        const cachedAtivos = qc.getQueryData<any[]>(["clientes"]) ?? [];
+        const cachedExcluidos =
+          qc.getQueryData<any[]>(["clientes-excluidos"]) ??
+          qc.getQueryData<any[]>(["clientes_excluidos"]) ??
+          [];
+        const pool = [...cachedAtivos, ...cachedExcluidos];
+        if (pool.length > 0) return pool;
+        try {
+          const { data: poolData } = await supabase
+            .from("clientes")
+            .select("id, nome, telefone, codigo_cliente");
+          return poolData ?? [];
+        } catch {
+          return [];
+        }
+      };
+
       if (editing) {
         // --- EDIÇÃO DE CLIENTE EXISTENTE ---
-        const { error: updateErr } = await supabase
+        let updatePayload: any = { ...payload };
+        if (!String(editing.codigo_cliente ?? "").trim()) {
+          const pool = await obterPoolClientesCodigo();
+          updatePayload.codigo_cliente = resolverCodigoCliente(
+            { id: editing.id, nome: form.nome.trim(), telefone: form.telefone?.trim() || null },
+            pool
+          );
+        }
+
+        let { error: updateErr } = await supabase
           .from("clientes")
-          .update(payload)
+          .update(updatePayload)
           .eq("id", editing.id);
+
+        if (
+          updateErr &&
+          updatePayload.codigo_cliente &&
+          (updateErr.code === "PGRST204" || /codigo_cliente/i.test(updateErr.message || ""))
+        ) {
+          const retry = await supabase
+            .from("clientes")
+            .update(payload)
+            .eq("id", editing.id);
+          updateErr = retry.error;
+        }
 
         if (updateErr) {
           console.error("Erro ao atualizar cliente no Supabase:", updateErr);
@@ -336,20 +378,7 @@ export function ClienteDialog({
         }
 
         // Herda codigo_cliente de conta vinculada (mesmo telefone ou nome base sem conflito) ou gera um único
-        let todosClientesPool: any[] = [];
-        const cachedAtivos = qc.getQueryData<any[]>(["clientes"]) ?? [];
-        const cachedExcluidos = qc.getQueryData<any[]>(["clientes-excluidos"]) ?? qc.getQueryData<any[]>(["clientes_excluidos"]) ?? [];
-        todosClientesPool = [...cachedAtivos, ...cachedExcluidos];
-        if (todosClientesPool.length === 0) {
-          try {
-            const { data: poolData } = await supabase
-              .from("clientes")
-              .select("id, nome, telefone, codigo_cliente");
-            todosClientesPool = poolData ?? [];
-          } catch {
-            // mantém fallback caso coluna ainda não exista no banco
-          }
-        }
+        const todosClientesPool = await obterPoolClientesCodigo();
         const codigoGerado = resolverCodigoCliente(
           { nome: form.nome.trim(), telefone: form.telefone?.trim() || null },
           todosClientesPool
@@ -509,25 +538,21 @@ export function ClienteDialog({
                   <span className="text-muted-foreground">Lucro: <strong className={lucro >= 0 ? "text-emerald-400" : "text-red-400"}>{currencyBRL(lucro)}</strong></span>
                 </div>
               </div>
-              <Select
-                value={form.servidor_id ?? "none"}
-                onValueChange={(v) => setForm({ ...form, servidor_id: v === "none" ? null : v })}
-              >
-                <SelectTrigger className="h-8 text-xs">
-                  <SelectValue placeholder="Selecione o servidor" />
-                </SelectTrigger>
-                <SelectContent className="max-h-72 overflow-y-auto">
-                  <SelectItem value="none">Nenhum servidor</SelectItem>
-                  <ServidorSelectItems servidores={servidores as any[]} />
-                </SelectContent>
-              </Select>
+              <ServidorCombobox
+                servidores={servidores as any[]}
+                value={form.servidor_id}
+                onValueChange={(v) => setForm({ ...form, servidor_id: v })}
+                placeholder="Selecione o servidor"
+                allowNone={true}
+                noneLabel="Nenhum servidor"
+              />
             </div>
 
             {/* Data início */}
             <div className="space-y-1">
               <Label className="text-xs text-muted-foreground">Data início</Label>
               <Input
-                className="h-8 text-xs"
+                className={cn("h-8 text-xs", WHITE_CALENDAR_INPUT_CLASS)}
                 type="datetime-local"
                 value={form.data_inicio ? toLocalDT(form.data_inicio) : ""}
                 onChange={(e) => {
@@ -545,7 +570,7 @@ export function ClienteDialog({
               <div className="space-y-1">
                 <div className="flex items-center gap-1.5">
                   <Input
-                    className="h-8 text-xs font-medium flex-1"
+                    className={cn("h-8 text-xs font-medium flex-1", WHITE_CALENDAR_INPUT_CLASS)}
                     type="date"
                     value={form.data_vencimento ?? ""}
                     onChange={(e) => {
@@ -561,7 +586,7 @@ export function ClienteDialog({
                   <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
                     <PopoverTrigger asChild>
                       <Button variant="outline" size="sm" className="h-8 px-2.5 text-xs shrink-0" title="Abrir calendário">
-                        <CalendarIcon className="h-4 w-4 text-primary"/>
+                        <CalendarIcon className="h-4 w-4 text-white"/>
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent className="w-auto p-0" align="end">
