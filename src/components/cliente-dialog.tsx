@@ -9,12 +9,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar } from "@/components/ui/calendar";
-import { CalendarIcon, Copy, Hash, Loader2 } from "lucide-react";
+import { CalendarIcon, Copy, Hash, Loader2, Shuffle } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { addDaysISO, currencyBRL, diasParaVencer, formatDateBR, getFaixaPrecoEsperada, maskMAC, maskPhoneBR, parseDateOnly, toISODate } from "@/lib/iptv";
 import { registrarMovimentacaoCredito } from "@/lib/creditos";
-import { resolverCodigoCliente } from "@/lib/codigo-cliente";
+import { gerarCodigoClienteUnico, normalizarCodigoCliente, resolverCodigoCliente } from "@/lib/codigo-cliente";
 import { logAudit, diffObjects } from "@/lib/audit";
 import { cn } from "@/lib/utils";
 import { ServidorCombobox, ServidorSiteButton } from "@/lib/servidores-ui";
@@ -94,6 +94,7 @@ export function ClienteDialog({
         device: creds.device ?? (editing.mac && String(editing.mac).includes(":") ? (editing.device ?? "") : ""),
         aplicativo: editing.aplicativo ?? "",
         observacao: editing.observacao ?? "",
+        codigo_cliente: editing.codigo_cliente ? String(editing.codigo_cliente).toUpperCase() : "",
         lembrete_no_dia: !!editing.lembrete_no_dia,
         lembrete_1_dia_antes: !!editing.lembrete_1_dia_antes,
         lembrete_vencimento: !!editing.lembrete_vencimento,
@@ -237,10 +238,15 @@ export function ClienteDialog({
         }
       };
 
+      const codigoInformado = normalizarCodigoCliente(form.codigo_cliente);
+
       if (editing) {
         // --- EDIÇÃO DE CLIENTE EXISTENTE ---
         let updatePayload: any = { ...payload };
-        if (!String(editing.codigo_cliente ?? "").trim()) {
+        const codigoAtual = normalizarCodigoCliente(editing.codigo_cliente);
+        if (codigoInformado) {
+          updatePayload.codigo_cliente = codigoInformado;
+        } else if (!codigoAtual) {
           const pool = await obterPoolClientesCodigo();
           updatePayload.codigo_cliente = resolverCodigoCliente(
             { id: editing.id, nome: form.nome.trim(), telefone: form.telefone?.trim() || null },
@@ -377,12 +383,13 @@ export function ClienteDialog({
           return;
         }
 
-        // Herda codigo_cliente de conta vinculada (mesmo telefone ou nome base sem conflito) ou gera um único
-        const todosClientesPool = await obterPoolClientesCodigo();
-        const codigoGerado = resolverCodigoCliente(
-          { nome: form.nome.trim(), telefone: form.telefone?.trim() || null },
-          todosClientesPool
-        );
+        // Usa código informado/gerado no campo ou herda de conta vinculada / gera um único
+        const codigoGerado =
+          codigoInformado ||
+          resolverCodigoCliente(
+            { nome: form.nome.trim(), telefone: form.telefone?.trim() || null },
+            await obterPoolClientesCodigo()
+          );
 
         let { data: inserted, error: insertErr } = await supabase
           .from("clientes")
@@ -747,6 +754,74 @@ export function ClienteDialog({
               <Label className="text-xs text-muted-foreground">Observação</Label>
               <Textarea rows={1} className="min-h-[34px] text-xs resize-y" value={form.observacao} onChange={(e) => setForm({ ...form, observacao: e.target.value })} />
             </div>
+
+            {/* Código do Cliente (criar, alterar ou gerar aleatoriamente) */}
+            <div className="space-y-1 md:col-span-2 pt-1 border-t border-border/50">
+              <Label className="text-xs text-muted-foreground flex items-center gap-1.5">
+                <Hash className="h-3.5 w-3.5 text-primary" />
+                <span>Código do Cliente</span>
+                <span className="text-[10px] font-normal text-muted-foreground/80">
+                  (6 caracteres: letras maiúsculas e números · vazio herda/gera automaticamente)
+                </span>
+              </Label>
+              <div className="flex items-center gap-1.5">
+                <Input
+                  className="h-8 text-xs font-mono uppercase tracking-wider font-semibold"
+                  maxLength={12}
+                  value={form.codigo_cliente ?? ""}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      codigo_cliente: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""),
+                    })
+                  }
+                  placeholder="Ex.: A1B2C3 (vazio para gerar automaticamente)"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 px-2.5 text-xs gap-1 shrink-0"
+                  title="Gerar código aleatório único (6 caracteres)"
+                  onClick={() => {
+                    const cachedAtivos = qc.getQueryData<any[]>(["clientes"]) ?? [];
+                    const cachedExcluidos =
+                      qc.getQueryData<any[]>(["clientes-excluidos"]) ??
+                      qc.getQueryData<any[]>(["clientes_excluidos"]) ??
+                      [];
+                    const existentes = new Set<string>();
+                    for (const c of [...cachedAtivos, ...cachedExcluidos]) {
+                      const cod = normalizarCodigoCliente(c?.codigo_cliente);
+                      if (cod) existentes.add(cod);
+                    }
+                    const atual = normalizarCodigoCliente(form.codigo_cliente);
+                    if (atual) existentes.add(atual);
+                    const novo = gerarCodigoClienteUnico(existentes);
+                    setForm((prev: any) => ({ ...prev, codigo_cliente: novo }));
+                    toast.success(`Código gerado: ${novo}`);
+                  }}
+                >
+                  <Shuffle className="h-3.5 w-3.5" />
+                  <span>Gerar</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="outline"
+                  className="h-8 w-8 shrink-0"
+                  disabled={!normalizarCodigoCliente(form.codigo_cliente)}
+                  title="Copiar código do cliente"
+                  onClick={() => {
+                    const cod = normalizarCodigoCliente(form.codigo_cliente);
+                    if (!cod) return;
+                    navigator.clipboard.writeText(cod);
+                    toast.success("Código do cliente copiado!");
+                  }}
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -787,6 +862,7 @@ function defaults() {
     device: "",
     aplicativo: "",
     observacao: "",
+    codigo_cliente: "",
     lembrete_no_dia: false,
     lembrete_1_dia_antes: false,
     lembrete_vencimento: false,

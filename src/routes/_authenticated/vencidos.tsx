@@ -57,6 +57,7 @@ import { PaginationControls, INITIAL_LOAD, LOAD_STEP, PAGE_SIZES, type PageSize 
 import { DensityToggle, densityClass, type Density } from "@/components/density-toggle";
 import { confirmDialog } from "@/lib/confirm";
 import { AtivacaoClienteDialog } from "@/components/ativacao-cliente-dialog";
+import { GerarCodigosButton } from "@/components/gerar-codigos-button";
 import { logAudit } from "@/lib/audit";
 
 type SubTab = "vencidos" | "excluidos";
@@ -606,7 +607,10 @@ function VencidosPage() {
 
   function exportar() {
     const data = lista.map((c: any) => ({
-      Cliente: c.nome, Telefone: c.telefone ? maskPhoneBR(c.telefone) : "", Servidor: c.servidor?.nome,
+      Cliente: c.nome,
+      Código: c.codigo_cliente ? String(c.codigo_cliente).toUpperCase() : "",
+      Telefone: c.telefone ? maskPhoneBR(c.telefone) : "",
+      Servidor: c.servidor?.nome,
       "Data Início": formatDateTimeBR(c.data_inicio),
       Vencimento: formatDateBR(c.data_vencimento),
       Status: c.status, Pagamento: c.status_pagamento,
@@ -700,7 +704,8 @@ function VencidosPage() {
           </h1>
           <p className="text-sm text-muted-foreground">{cfg.sub}</p>
         </div>
-        <div className="flex items-center gap-2 ml-auto">
+        <div className="flex items-center gap-2 ml-auto flex-wrap">
+          <GerarCodigosButton clientes={clientes as any[]} excluidos={excluidos as any[]} />
           <Button
             variant="destructive"
             size="sm"
@@ -782,6 +787,7 @@ function VencidosPage() {
             <TableHeader className={cfg.headerBg}>
               <TableRow>
                 <TableHead>Cliente</TableHead>
+                <TableHead className="whitespace-nowrap">Código</TableHead>
                 <TableHead className="whitespace-nowrap">Celular</TableHead>
                 <TableHead>Servidor</TableHead>
                 <TableHead>Início</TableHead>
@@ -840,6 +846,9 @@ function VencidosPage() {
                           </Badge>
                         )}
                       </div>
+                    </TableCell>
+                    <TableCell className="font-mono font-semibold text-primary whitespace-nowrap">
+                      <CopyableCell value={c.codigo_cliente ? String(c.codigo_cliente).toUpperCase() : null} />
                     </TableCell>
                     <TableCell>
                       {c.telefone ? (
@@ -1026,7 +1035,7 @@ function VencidosPage() {
                 );
               })}
               {paginated.length === 0 && (
-                <TableRow><TableCell colSpan={15} className="text-center text-muted-foreground py-10">
+                <TableRow><TableCell colSpan={16} className="text-center text-muted-foreground py-10">
                   <div>{tab === "vencidos" ? "Nenhum cliente vencido encontrado. 🎉" : "Nenhum cliente na lixeira."}</div>
                   <UniversalCrossTabEmptyHint
                     query={q}

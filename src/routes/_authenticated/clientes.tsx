@@ -53,6 +53,7 @@ import {
 import { ImportReviewDialog } from "@/components/import-review-dialog";
 import { EnviosMassaDialog } from "@/components/envios-massa-dialog";
 import { ExportarClientesDialog } from "@/components/exportar-clientes-dialog";
+import { GerarCodigosButton } from "@/components/gerar-codigos-button";
 import { normalizeImportRows, type NormalizedRow, type ColumnMapping } from "@/lib/import-clientes.functions";
 import { toast } from "sonner";
 import { StatCard } from "@/components/stat-card";
@@ -1346,6 +1347,7 @@ function ClientesPage() {
           <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}><Upload className="h-4 w-4 mr-1"/> Importar</Button>
           <EnviosMassaDialog clientes={clientes} />
           <ExportarClientesDialog clientes={clientes} historico={historico} />
+          <GerarCodigosButton clientes={clientes as any[]} />
           <Button size="sm" onClick={newCliente}><Plus className="h-4 w-4 mr-1"/> Novo cliente</Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
