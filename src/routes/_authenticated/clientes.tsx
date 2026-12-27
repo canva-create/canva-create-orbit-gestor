@@ -316,6 +316,8 @@ function ClientesPage() {
 
   const stats = useMemo(() => {
     const total = clientesAtivos.length;
+    const vencidos1 = (clientes as any[]).filter((c: any) => !c.deleted_at && diasParaVencer(c.data_vencimento) === -1).length;
+    const vencidos2 = (clientes as any[]).filter((c: any) => !c.deleted_at && diasParaVencer(c.data_vencimento) === -2).length;
     const hoje = clientesAtivos.filter((c: any) => diasParaVencer(c.data_vencimento) === 0).length;
     const amanha = clientesAtivos.filter((c: any) => diasParaVencer(c.data_vencimento) === 1).length;
     const em2dias = clientesAtivos.filter((c: any) => diasParaVencer(c.data_vencimento) === 2).length;
@@ -325,7 +327,7 @@ function ClientesPage() {
     const suspensos = (clientes as any[]).filter((c: any) => c.status === "suspenso").length;
     const receita = clientesAtivos.reduce((s: number, c: any) => s + Number(c.valor_pago || 0), 0);
     const custo = clientesAtivos.reduce((s: number, c: any) => s + custoCliente(c, historico), 0);
-    return { total, hoje, amanha, em2dias, pendentes, pagos, cancelados, suspensos, receita, lucro: receita - custo };
+    return { total, vencidos1, vencidos2, hoje, amanha, em2dias, pendentes, pagos, cancelados, suspensos, receita, lucro: receita - custo };
   }, [clientes, clientesAtivos, historico]);
 
   function newCliente() { setEditing(null); setOpen(true); }
@@ -1382,13 +1384,15 @@ function ClientesPage() {
         </Card>
       )}
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2">
-        <StatCard label="Total Ativos" value={stats.total} icon={Users} tone="blue" />
-        <StatCard label="Vence hoje" value={stats.hoje} icon={Clock} tone="orange" />
-        <StatCard label="Vence amanhã" value={stats.amanha} icon={CalendarClock} tone="purple" />
-        <StatCard label="Vence em 2 dias" value={stats.em2dias} icon={CalendarPlus} tone="purple" />
-        <StatCard label="Pagos" value={stats.pagos} icon={CheckCircle2} tone="green" />
-        <StatCard label="Pendentes" value={stats.pendentes} icon={AlertTriangle} tone="yellow" />
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1.5">
+        <StatCard size="xs" label="Total Ativos" value={stats.total} icon={Users} tone="blue" />
+        <StatCard size="xs" label="Vencidos há 1 dia" value={stats.vencidos1} icon={AlertTriangle} tone="red" />
+        <StatCard size="xs" label="Vencidos há 2 dias" value={stats.vencidos2} icon={AlertTriangle} tone="red" />
+        <StatCard size="xs" label="Vence hoje" value={stats.hoje} icon={Clock} tone="orange" />
+        <StatCard size="xs" label="Vence amanhã" value={stats.amanha} icon={CalendarClock} tone="purple" />
+        <StatCard size="xs" label="Vence em 2 dias" value={stats.em2dias} icon={CalendarPlus} tone="purple" />
+        <StatCard size="xs" label="Pagos" value={stats.pagos} icon={CheckCircle2} tone="green" />
+        <StatCard size="xs" label="Pendentes" value={stats.pendentes} icon={AlertTriangle} tone="yellow" />
       </div>
 
       <Card className="p-2 flex flex-wrap gap-2 items-center">

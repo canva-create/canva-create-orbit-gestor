@@ -4,7 +4,7 @@ import { fetchClientes, fetchServidores, fetchHistorico, fetchSaldosCreditos, fe
 import { fetchFinanceiro } from "@/lib/faturamento";
 import { Link } from "@tanstack/react-router";
 import { StatCard } from "@/components/stat-card";
-import { Users, AlertTriangle, Clock, CalendarClock, DollarSign, TrendingUp, Wallet, Layers, RefreshCw, CreditCard, Package, Flame, Receipt, TrendingDown, Undo2, Handshake, Percent } from "lucide-react";
+import { Users, AlertTriangle, Clock, CalendarClock, DollarSign, TrendingUp, Wallet, Layers, RefreshCw, CreditCard, Package, Flame, Receipt, TrendingDown, Undo2, Handshake, Percent, Plus } from "lucide-react";
 import { currencyBRL, diasParaVencer, isClienteAtivo, isClienteVencido } from "@/lib/iptv";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,9 @@ import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import { FileText, FileImage, FileSpreadsheet } from "lucide-react";
 import { GlobalClienteSearch } from "@/components/global-cliente-search";
+import { EnviosMassaDialog } from "@/components/envios-massa-dialog";
+import { ExportarClientesDialog } from "@/components/exportar-clientes-dialog";
+import { ClienteDialog } from "@/components/cliente-dialog";
 import { FaturamentoDetalhadoPanel } from "@/components/faturamento-detalhado-panel";
 import { AnaliseBaseDialog } from "@/components/analise-base-dialog";
 import { useState } from "react";
@@ -60,6 +63,7 @@ function Dashboard() {
   }>(null);
   const [revertingId, setRevertingId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [novoClienteOpen, setNovoClienteOpen] = useState(false);
   const nowInit = new Date();
   const [mesSel, setMesSel] = useState<number>(nowInit.getMonth());
   const [anoSel, setAnoSel] = useState<number>(nowInit.getFullYear());
@@ -873,14 +877,21 @@ function Dashboard() {
 
   return (
     <div className="p-4 space-y-3">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-xl font-bold leading-tight">Dashboard</h1>
           <p className="text-xs text-muted-foreground">Visão geral dos seus clientes e finanças</p>
         </div>
-        <Button size="sm" variant="outline" onClick={refreshAll} disabled={refreshing}>
-          <RefreshCw className={cn("h-4 w-4 mr-2", refreshing && "animate-spin")} /> {refreshing ? "Atualizando..." : "Atualizar"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <EnviosMassaDialog clientes={clientes} />
+          <ExportarClientesDialog clientes={clientes} historico={historico} />
+          <Button size="sm" onClick={() => setNovoClienteOpen(true)}>
+            <Plus className="h-4 w-4 mr-1" /> Novo cliente
+          </Button>
+          <Button size="sm" variant="outline" onClick={refreshAll} disabled={refreshing}>
+            <RefreshCw className={cn("h-4 w-4 mr-2", refreshing && "animate-spin")} /> {refreshing ? "Atualizando..." : "Atualizar"}
+          </Button>
+        </div>
       </div>
 
       {baixos.length > 0 && (
@@ -1223,6 +1234,20 @@ function Dashboard() {
           )}
         </DialogContent>
       </Dialog>
+
+      <ClienteDialog
+        open={novoClienteOpen}
+        onOpenChange={setNovoClienteOpen}
+        editing={null}
+        servidores={servidores as any[]}
+        onSaved={() => {
+          queryClient.invalidateQueries({ queryKey: ["clientes"] });
+          queryClient.invalidateQueries({ queryKey: ["historico"] });
+          queryClient.invalidateQueries({ queryKey: ["creditos_saldos"] });
+          queryClient.invalidateQueries({ queryKey: ["creditos_movs"] });
+          queryClient.invalidateQueries({ queryKey: ["faturamento_bruto_dia"] });
+        }}
+      />
 
     </div>
   );
