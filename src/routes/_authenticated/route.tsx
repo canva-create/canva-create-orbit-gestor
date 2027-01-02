@@ -7,6 +7,9 @@ import { MobileBottomNav } from "@/components/mobile-bottom-nav";
 import { RefreshCw, Menu, AlertTriangle } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { NotificacaoDevedoresDialog } from "@/components/notificacao-devedores-dialog";
+import { EnviosMassaDialog } from "@/components/envios-massa-dialog";
+import { ExportarClientesDialog } from "@/components/exportar-clientes-dialog";
+import { fetchClientes, fetchHistorico } from "@/lib/queries";
 import { diasParaVencer } from "@/lib/iptv";
 
 import { LicenseGate } from "@/components/license-gate";
@@ -25,6 +28,17 @@ function Layout() {
   const [checkingAuth, setCheckingAuth] = useState(true);
   const navigate = useNavigate();
   const [manualDevedoresOpen, setManualDevedoresOpen] = useState(false);
+
+  const { data: clientesHeader = [] } = useQuery({
+    queryKey: ["clientes"],
+    queryFn: fetchClientes,
+    enabled: !checkingAuth,
+  });
+  const { data: historicoHeader = [] } = useQuery({
+    queryKey: ["historico"],
+    queryFn: fetchHistorico,
+    enabled: !checkingAuth,
+  });
 
   const { data: devedoresCount = 0 } = useQuery({
     queryKey: ["clientes-devedores-count"],
@@ -170,7 +184,9 @@ function Layout() {
                 <div className="text-[11px] text-muted-foreground hidden md:block font-medium">{APP_TAGLINE}</div>
               </div>
             </div>
-            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <div className="flex items-center gap-2 sm:gap-2.5 shrink-0 flex-wrap justify-end">
+              <EnviosMassaDialog clientes={clientesHeader as any[]} />
+              <ExportarClientesDialog clientes={clientesHeader as any[]} historico={historicoHeader as any[]} />
               {devedoresCount > 0 && (
                 <button
                   type="button"

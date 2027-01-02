@@ -17,6 +17,7 @@ import {
   ClienteSearchResultRow,
   useViewportBalloonLayout,
 } from "@/components/cliente-search-result-row";
+import { AcrescentarDiasDialog } from "@/components/acrescentar-dias-dialog";
 import { cn } from "@/lib/utils";
 
 const MAX_DROPDOWN_RESULTS = 50;
@@ -147,6 +148,7 @@ export function UniversalClienteSearchInput({
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [scope, setScope] = useState<ScopeFilter>("todos");
+  const [renovCliente, setRenovCliente] = useState<any | null>(null);
 
   const { allClientes, allMatches, ativosCount, vencidosCount, excluidosCount } =
     useUniversalClienteSearch(value, excluidos);
@@ -344,6 +346,11 @@ export function UniversalClienteSearchInput({
                         isCurrentTab={isCurrentTabItem(destino)}
                         isHighlighted={activeIndex === idx}
                         onNavigate={() => handleSelect(c, destino)}
+                        onRenovar={(cli) => {
+                          setOpen(false);
+                          setActiveIndex(-1);
+                          setRenovCliente(cli);
+                        }}
                       />
                     </li>
                   ))}
@@ -401,6 +408,13 @@ export function UniversalClienteSearchInput({
         </button>
       )}
       {balloon}
+      <AcrescentarDiasDialog
+        open={!!renovCliente}
+        onOpenChange={(v) => {
+          if (!v) setRenovCliente(null);
+        }}
+        cliente={renovCliente}
+      />
     </search>
   );
 }

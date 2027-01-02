@@ -38,6 +38,7 @@ import {
   copiarComprovanteCliente,
   useViewportBalloonLayout,
 } from "@/components/cliente-search-result-row";
+import { AcrescentarDiasDialog } from "@/components/acrescentar-dias-dialog";
 import { toast } from "sonner";
 import {
   copyComprovanteVencimentoImageToClipboard,
@@ -99,6 +100,7 @@ export function GlobalClienteSearch() {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<any | null>(null);
+  const [renovCliente, setRenovCliente] = useState<any | null>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const balloonRef = useRef<HTMLDivElement>(null);
 
@@ -362,6 +364,10 @@ export function GlobalClienteSearch() {
                         allClientes={allClientes}
                         navigateLabel="Ir para aba"
                         onNavigate={() => irParaCliente(c)}
+                        onRenovar={(cli) => {
+                          setOpen(false);
+                          setRenovCliente(cli);
+                        }}
                       />
                     );
                   })}
@@ -669,6 +675,13 @@ export function GlobalClienteSearch() {
           })()}
         </DialogContent>
       </Dialog>
+      <AcrescentarDiasDialog
+        open={!!renovCliente}
+        onOpenChange={(v) => {
+          if (!v) setRenovCliente(null);
+        }}
+        cliente={renovCliente}
+      />
     </Card>
   );
 }

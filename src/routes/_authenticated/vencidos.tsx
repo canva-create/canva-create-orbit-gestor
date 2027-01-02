@@ -37,7 +37,7 @@ import { ClienteDialog } from "@/components/cliente-dialog";
 import { AcrescentarDiasDialog } from "@/components/acrescentar-dias-dialog";
 import { reverterUltimaRenovacao } from "@/lib/reverter-renovacao";
 import { FichaClienteDialog } from "@/components/ficha-cliente-dialog";
-import { UniversalClienteSearchInput, UniversalCrossTabEmptyHint } from "@/components/universal-cliente-search-input";
+import { UniversalClienteSearchInput } from "@/components/universal-cliente-search-input";
 import { ValidadeDiasPill, VencimentoCopyPill } from "@/components/cliente-search-result-row";
 import { cn } from "@/lib/utils";
 import {
@@ -852,29 +852,53 @@ function VencidosPage() {
                     </TableCell>
                     <TableCell>
                       {c.telefone ? (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger className="text-blue-400 hover:underline whitespace-nowrap">{maskPhoneBR(c.telefone)}</DropdownMenuTrigger>
-                          <DropdownMenuContent>
-                            <DropdownMenuItem onClick={() => window.open(whatsappLink(c.telefone), "_blank")}>Abrir WhatsApp</DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { navigator.clipboard.writeText(c.telefone); toast.success("Copiado"); }}>Copiar</DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                        <div className="inline-flex items-center gap-1 whitespace-nowrap">
+                          <DropdownMenu>
+                            <DropdownMenuTrigger className="text-blue-400 hover:underline whitespace-nowrap">{maskPhoneBR(c.telefone)}</DropdownMenuTrigger>
+                            <DropdownMenuContent>
+                              <DropdownMenuItem onClick={() => window.open(whatsappLink(c.telefone), "_blank")}>Abrir WhatsApp</DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => { navigator.clipboard.writeText(c.telefone); toast.success("Copiado"); }}>Copiar</DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                          <button
+                            type="button"
+                            title="Copiar celular"
+                            onClick={() => { navigator.clipboard.writeText(c.telefone); toast.success("Celular copiado"); }}
+                            className="h-6 w-6 rounded-md grid place-items-center hover:bg-accent shrink-0"
+                          >
+                            <Copy className="h-3 w-3" />
+                          </button>
+                        </div>
                       ) : "-"}
                     </TableCell>
                     <TableCell>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger className="text-blue-400 hover:underline">
-                          {c.servidor?.nome ?? "Selecionar"}
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent className="max-h-64 overflow-auto">
-                          <ServidorDropdownItems servidores={servidores as any[]} onSelect={(s) => changeServidor(c.id, s.id)} />
-                          {(servidores as any[]).length === 0 && (
-                            <DropdownMenuItem disabled>Nenhum servidor cadastrado</DropdownMenuItem>
-                          )}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                      <div className="inline-flex items-center gap-1 whitespace-nowrap">
+                        <DropdownMenu>
+                          <DropdownMenuTrigger className="text-blue-400 hover:underline">
+                            {c.servidor?.nome ?? "Selecionar"}
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent className="max-h-64 overflow-auto">
+                            <ServidorDropdownItems servidores={servidores as any[]} onSelect={(s) => changeServidor(c.id, s.id)} />
+                            {(servidores as any[]).length === 0 && (
+                              <DropdownMenuItem disabled>Nenhum servidor cadastrado</DropdownMenuItem>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                        {c.servidor?.nome && (
+                          <button
+                            type="button"
+                            title="Copiar servidor"
+                            onClick={() => { navigator.clipboard.writeText(c.servidor.nome); toast.success("Servidor copiado"); }}
+                            className="h-6 w-6 rounded-md grid place-items-center hover:bg-accent shrink-0"
+                          >
+                            <Copy className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap tabular-nums text-muted-foreground">{formatDateBR(c.data_inicio)}</TableCell>
+                    <TableCell className="whitespace-nowrap tabular-nums text-muted-foreground">
+                      <CopyableCell value={c.data_inicio ? formatDateBR(c.data_inicio) : null} />
+                    </TableCell>
                     <TableCell className="whitespace-nowrap">
                       <VencimentoCopyPill dataVencimento={c.data_vencimento} />
                     </TableCell>
@@ -1037,13 +1061,6 @@ function VencidosPage() {
               {paginated.length === 0 && (
                 <TableRow><TableCell colSpan={16} className="text-center text-muted-foreground py-10">
                   <div>{tab === "vencidos" ? "Nenhum cliente vencido encontrado. 🎉" : "Nenhum cliente na lixeira."}</div>
-                  <UniversalCrossTabEmptyHint
-                    query={q}
-                    currentArea="vencidos"
-                    currentSubTab={tab}
-                    excluidos={excluidos as any[]}
-                    onSelectLocal={handleSelectSearchCliente}
-                  />
                 </TableCell></TableRow>
               )}
             </TableBody>

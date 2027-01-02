@@ -9,6 +9,7 @@ import {
   Hash,
   KeyRound,
   MessageCircle,
+  RefreshCw,
   Server,
   Tv,
 } from "lucide-react";
@@ -474,6 +475,7 @@ type ClienteSearchResultRowProps = {
   isHighlighted?: boolean;
   navigateLabel?: string;
   onNavigate: () => void;
+  onRenovar?: (cliente: any) => void;
 };
 
 export function ClienteSearchResultRow({
@@ -484,6 +486,7 @@ export function ClienteSearchResultRow({
   isHighlighted = false,
   navigateLabel,
   onNavigate,
+  onRenovar,
 }: ClienteSearchResultRowProps) {
   const validade = getValidadeMeta(c.data_vencimento);
   const creds = getClientCredentials(c);
@@ -669,6 +672,23 @@ export function ClienteSearchResultRow({
           >
             <MessageCircle className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">WhatsApp</span>
+          </Button>
+        )}
+
+        {!c.deleted_at && onRenovar && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            title="Renovar / acrescentar dias ao cliente"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRenovar(c);
+            }}
+            className="h-7 px-2.5 text-xs gap-1 border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/15 hover:text-emerald-400"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Renovar</span>
           </Button>
         )}
 

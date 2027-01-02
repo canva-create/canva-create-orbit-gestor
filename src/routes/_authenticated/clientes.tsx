@@ -37,7 +37,7 @@ import { ClienteDialog } from "@/components/cliente-dialog";
 import { AcrescentarDiasDialog } from "@/components/acrescentar-dias-dialog";
 import { reverterUltimaRenovacao } from "@/lib/reverter-renovacao";
 import { FichaClienteDialog } from "@/components/ficha-cliente-dialog";
-import { UniversalClienteSearchInput, UniversalCrossTabEmptyHint } from "@/components/universal-cliente-search-input";
+import { UniversalClienteSearchInput } from "@/components/universal-cliente-search-input";
 import { ValidadeDiasPill, VencimentoCopyPill } from "@/components/cliente-search-result-row";
 import { cn } from "@/lib/utils";
 import {
@@ -51,8 +51,6 @@ import {
   montarTextoCredenciais,
 } from "@/lib/comprovante-vencimento-generator";
 import { ImportReviewDialog } from "@/components/import-review-dialog";
-import { EnviosMassaDialog } from "@/components/envios-massa-dialog";
-import { ExportarClientesDialog } from "@/components/exportar-clientes-dialog";
 import { GerarCodigosButton } from "@/components/gerar-codigos-button";
 import { normalizeImportRows, type NormalizedRow, type ColumnMapping } from "@/lib/import-clientes.functions";
 import { toast } from "sonner";
@@ -1347,8 +1345,6 @@ function ClientesPage() {
           <Button variant="outline" size="sm" onClick={baixarModelo}><FileDown className="h-4 w-4 mr-1"/> Modelo</Button>
           <Button variant="outline" size="sm" onClick={() => updateFileRef.current?.click()} title="Atualiza apenas dados divergentes de clientes existentes"><RefreshCw className="h-4 w-4 mr-1"/> Atualizar</Button>
           <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}><Upload className="h-4 w-4 mr-1"/> Importar</Button>
-          <EnviosMassaDialog clientes={clientes} />
-          <ExportarClientesDialog clientes={clientes} historico={historico} />
           <GerarCodigosButton clientes={clientes as any[]} />
           <Button size="sm" onClick={newCliente}><Plus className="h-4 w-4 mr-1"/> Novo cliente</Button>
           <DropdownMenu>
@@ -1541,18 +1537,28 @@ function ClientesPage() {
                     )}
                     {showCol("Celular") && <TableCell>
                       {c.telefone ? (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger className="text-blue-400 hover:underline whitespace-nowrap">{maskPhoneBR(c.telefone)}</DropdownMenuTrigger>
-                          <DropdownMenuContent>
-                            <DropdownMenuItem onClick={() => window.open(whatsappLink(c.telefone), "_blank")}>Abrir WhatsApp</DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => { navigator.clipboard.writeText(c.telefone); toast.success("Copiado"); }}>Copiar</DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                        <div className="inline-flex items-center gap-1 whitespace-nowrap">
+                          <DropdownMenu>
+                            <DropdownMenuTrigger className="text-blue-400 hover:underline whitespace-nowrap">{maskPhoneBR(c.telefone)}</DropdownMenuTrigger>
+                            <DropdownMenuContent>
+                              <DropdownMenuItem onClick={() => window.open(whatsappLink(c.telefone), "_blank")}>Abrir WhatsApp</DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => { navigator.clipboard.writeText(c.telefone); toast.success("Copiado"); }}>Copiar</DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                          <button
+                            type="button"
+                            title="Copiar celular"
+                            onClick={() => { navigator.clipboard.writeText(c.telefone); toast.success("Celular copiado"); }}
+                            className="h-6 w-6 rounded-md grid place-items-center hover:bg-accent shrink-0"
+                          >
+                            <Copy className="h-3 w-3" />
+                          </button>
+                        </div>
                       ) : "-"}
                     </TableCell>}
                     {showCol("Servidor") && (
                       <TableCell>
-                        <div className="flex items-center gap-1.5 flex-nowrap">
+                        <div className="flex items-center gap-1 flex-nowrap">
                           <ServidorCombobox
                             servidores={servidores as any[]}
                             value={c.servidor_id}
@@ -1568,13 +1574,27 @@ function ClientesPage() {
                               </button>
                             }
                           />
+                          {c.servidor?.nome && (
+                            <button
+                              type="button"
+                              title="Copiar servidor"
+                              onClick={() => { navigator.clipboard.writeText(c.servidor.nome); toast.success("Servidor copiado"); }}
+                              className="h-6 w-6 rounded-md grid place-items-center hover:bg-accent shrink-0"
+                            >
+                              <Copy className="h-3 w-3" />
+                            </button>
+                          )}
                           <ServidorSiteButton
                             servidor={c.servidor_id ? (servidoresMap.get(c.servidor_id) || c.servidor) : c.servidor}
                           />
                         </div>
                       </TableCell>
                     )}
-                    {showCol("Início") && <TableCell className="whitespace-nowrap tabular-nums text-muted-foreground">{formatDateBR(c.data_inicio)}</TableCell>}
+                    {showCol("Início") && (
+                      <TableCell className="whitespace-nowrap tabular-nums text-muted-foreground">
+                        <CopyableCell value={c.data_inicio ? formatDateBR(c.data_inicio) : null} />
+                      </TableCell>
+                    )}
                     {showCol("Vencimento") && (
                       <TableCell className="whitespace-nowrap">
                         <VencimentoCopyPill dataVencimento={c.data_vencimento} />
@@ -1730,11 +1750,6 @@ function ClientesPage() {
               {pageItems.length === 0 && (
                 <TableRow><TableCell colSpan={colunasVisiveis + (selectionMode ? 3 : 2)} className="text-center text-muted-foreground py-10">
                   <div>Nenhum cliente encontrado em Clientes Ativos.</div>
-                  <UniversalCrossTabEmptyHint
-                    query={q}
-                    currentArea="clientes"
-                    onSelectLocal={handleSelectSearchCliente}
-                  />
                 </TableCell></TableRow>
               )}
             </TableBody>

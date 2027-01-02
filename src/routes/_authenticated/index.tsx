@@ -13,8 +13,6 @@ import * as XLSX from "xlsx";
 import jsPDF from "jspdf";
 import { FileText, FileImage, FileSpreadsheet } from "lucide-react";
 import { GlobalClienteSearch } from "@/components/global-cliente-search";
-import { EnviosMassaDialog } from "@/components/envios-massa-dialog";
-import { ExportarClientesDialog } from "@/components/exportar-clientes-dialog";
 import { ClienteDialog } from "@/components/cliente-dialog";
 import { FaturamentoDetalhadoPanel } from "@/components/faturamento-detalhado-panel";
 import { AnaliseBaseDialog } from "@/components/analise-base-dialog";
@@ -528,12 +526,13 @@ function Dashboard() {
         id: r.id,
         tipo: r.tipo,
         raw: r.raw,
+        dataIso: r.data,
         data: fmt(r.data),
         origem: r.origem,
         descricao: r.descricao,
         valor: kind === "fat" ? r.valor : kind === "desp" ? r.custo : r.lucro,
       }))
-      .sort((a, b) => (a.data < b.data ? 1 : -1));
+      .sort((a, b) => new Date(b.dataIso).getTime() - new Date(a.dataIso).getTime());
   };
 
   const openDetail = (label: string, period: "dia" | "semana" | "mes" | "ano", kind: "fat" | "desp" | "lucro") => {
@@ -883,8 +882,6 @@ function Dashboard() {
           <p className="text-xs text-muted-foreground">Visão geral dos seus clientes e finanças</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <EnviosMassaDialog clientes={clientes} />
-          <ExportarClientesDialog clientes={clientes} historico={historico} />
           <Button size="sm" onClick={() => setNovoClienteOpen(true)}>
             <Plus className="h-4 w-4 mr-1" /> Novo cliente
           </Button>
@@ -1181,7 +1178,7 @@ function Dashboard() {
       <FaturamentoDetalhadoPanel />
 
       <Dialog open={!!detail} onOpenChange={(o) => !o && setDetail(null)}>
-        <DialogContent className="max-w-3xl">
+        <DialogContent className="max-w-4xl">
           <DialogHeader>
             <DialogTitle>{detail?.title}</DialogTitle>
           </DialogHeader>
@@ -1193,34 +1190,45 @@ function Dashboard() {
                   <TableHead>Origem</TableHead>
                   <TableHead>Descrição</TableHead>
                   <TableHead className="text-right">Valor</TableHead>
+                  <TableHead className="text-right">Acumulado</TableHead>
                   <TableHead className="text-right w-24">Ações</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {(detail?.rows ?? []).length === 0 ? (
-                  <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-6">Sem lançamentos no período.</TableCell></TableRow>
-                ) : detail!.rows.map((r, i) => (
-                  <TableRow key={r.id || i}>
-                    <TableCell className="whitespace-nowrap">{r.data}</TableCell>
-                    <TableCell>{r.origem}</TableCell>
-                    <TableCell>{r.descricao}</TableCell>
-                    <TableCell className={cn("text-right font-semibold", detail!.tone === "green" && "text-emerald-400", detail!.tone === "red" && "text-red-400", detail!.tone === "blue" && "text-blue-400")}>{currencyBRL(r.valor)}</TableCell>
-                    <TableCell className="text-right whitespace-nowrap">
-                      {r.id && r.tipo && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={revertingId === r.id}
-                          className="h-7 px-2 text-xs text-destructive hover:bg-destructive/10"
-                          title="Reverter / Excluir este faturamento"
-                          onClick={() => handleReverterLancamento(r)}
-                        >
-                          <Undo2 className="h-3.5 w-3.5 mr-1" /> Reverter
-                        </Button>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
+                  <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-6">Sem lançamentos no período.</TableCell></TableRow>
+                ) : (() => {
+                  const rows = detail!.rows;
+                  const acumulados = new Array<number>(rows.length);
+                  let soma = 0;
+                  for (let idx = rows.length - 1; idx >= 0; idx--) {
+                    soma += Number(rows[idx].valor || 0);
+                    acumulados[idx] = soma;
+                  }
+                  return rows.map((r, i) => (
+                    <TableRow key={r.id || i}>
+                      <TableCell className="whitespace-nowrap">{r.data}</TableCell>
+                      <TableCell>{r.origem}</TableCell>
+                      <TableCell>{r.descricao}</TableCell>
+                      <TableCell className={cn("text-right font-semibold tabular-nums whitespace-nowrap", detail!.tone === "green" && "text-emerald-400", detail!.tone === "red" && "text-red-400", detail!.tone === "blue" && "text-blue-400")}>{currencyBRL(r.valor)}</TableCell>
+                      <TableCell className="text-right font-bold tabular-nums whitespace-nowrap text-foreground">{currencyBRL(acumulados[i])}</TableCell>
+                      <TableCell className="text-right whitespace-nowrap">
+                        {r.id && r.tipo && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={revertingId === r.id}
+                            className="h-7 px-2 text-xs text-destructive hover:bg-destructive/10"
+                            title="Reverter / Excluir este faturamento"
+                            onClick={() => handleReverterLancamento(r)}
+                          >
+                            <Undo2 className="h-3.5 w-3.5 mr-1" /> Reverter
+                          </Button>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ));
+                })()}
               </TableBody>
             </Table>
           </div>
